@@ -7,7 +7,7 @@ import type { RouteFormValues } from "@/components/map/RouteFinderForm";
 import { getSavedTrip } from "@/lib/saved-trips";
 import { getFrequentTrips, getHomeTripSummary } from "@/lib/trip-history";
 import { filterPlacesInServiceArea } from "@/lib/trip-input";
-import { getPlannerTrip } from "@/lib/planner-restore";
+import { getPlannerTrip, getPlannerTripValues } from "@/lib/planner-restore";
 
 export const metadata: Metadata = { title: "Plan a trip" };
 
@@ -35,17 +35,20 @@ export default async function Home({
   const profile = await getRequestProfile(session.user.id);
   const country = resolveCountry((profile as { country?: unknown } | null)?.country);
 
-  // "Plan this trip" on the saved-trips page links here with the trip's id.
+  // "Plan this trip" on the saved-trips page links here with the trip's id. A
+  // past search's id comes with the route to restore, or alone ("Plan again"
+  // on a scheduled trip with no route) to fill in the form.
   const params = await searchParams;
   const savedTripId = params.savedTrip?.trim();
   const tripHistoryId = params.tripHistoryId?.trim();
   const routeId = params.routeId?.trim();
 
-  const [{ upcomingCount }, frequentTrips, savedTrip, restoredTrip] = await Promise.all([
+  const [{ upcomingCount }, frequentTrips, savedTrip, restoredTrip, storedTrip] = await Promise.all([
     getHomeTripSummary(session.user.id),
     getFrequentTrips(session.user.id, { country }),
     savedTripId ? getSavedTrip(session.user.id, savedTripId) : null,
     tripHistoryId && routeId ? getPlannerTrip(session.user.id, tripHistoryId, routeId) : null,
+    tripHistoryId && !routeId ? getPlannerTripValues(session.user.id, tripHistoryId) : null,
   ]);
 
   // Only the user's own trip, and only in the country it was saved in: its
@@ -62,7 +65,10 @@ export default async function Home({
           departureMode: "now",
           scheduledLocal: null,
         }
-      : null;
+      : storedTrip?.country === country
+        ? storedTrip.values
+        : null;
+  const tripFromLink = restoredTrip ?? storedTrip;
 
   // Scoped to the active country: a Dhaka shortcut offered to someone planning
   // in London only leads to a validation error.
@@ -85,7 +91,7 @@ export default async function Home({
       frequentTrips={frequentTrips}
       tripToPlan={tripToPlan}
       restoredTrip={restoredTrip?.country === country ? restoredTrip : null}
-      restoreError={Boolean(tripHistoryId || routeId) && (!restoredTrip || restoredTrip.country !== country)}
+      restoreError={Boolean(tripHistoryId || routeId) && tripFromLink?.country !== country}
     />
   );
 }

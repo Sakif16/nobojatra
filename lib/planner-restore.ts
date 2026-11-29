@@ -6,6 +6,7 @@ import TripHistory from "@/models/TripHistory";
 import { getTripTimeZone, resolveCountry, type CountryCode } from "@/lib/country-config";
 import { formatLocalDateTime } from "@/lib/trip-time";
 import { normalizeRouteCoords, normalizeRouteLegs } from "@/lib/fare-trip-context";
+import { normalizeTripLocation, normalizeTripStop } from "@/lib/trip-input";
 import type { RouteResult } from "@/lib/routing";
 import type { RouteFormValues } from "@/components/map/RouteFinderForm";
 
@@ -27,6 +28,41 @@ type StoredPlannerTrip = {
     travelDurationMin?: number | null; dwellDurationMin?: number | null; coords?: unknown; legs?: unknown }>;
 };
 
+function getDeparture(record: StoredPlannerTrip, timeZone: string) {
+  const scheduledAt = record.departureMode === "scheduled" && record.scheduledAt ? new Date(record.scheduledAt).toISOString() : null;
+  return {
+    scheduledAt,
+    departureMode: scheduledAt ? "scheduled" as const : "now" as const,
+    scheduledLocal: scheduledAt ? formatLocalDateTime(scheduledAt, timeZone) : null,
+  };
+}
+
+/**
+ * A stored trip's details for the planner form, without its routes: "Plan
+ * again" on a trip that has none to restore. Null if any of its places can't
+ * be used, rather than filling the form with a different trip.
+ */
+export async function getPlannerTripValues(userId: string, tripHistoryId: string): Promise<{ country: CountryCode; values: RouteFormValues } | null> {
+  if (!Types.ObjectId.isValid(tripHistoryId)) return null;
+  await connectMongoDB();
+  const record = await TripHistory.findOne({ _id: tripHistoryId, userId })
+    .select("country timeZone origin destination stops passengerCount departureMode scheduledAt")
+    .lean() as StoredPlannerTrip | null;
+  if (!record) return null;
+
+  const origin = normalizeTripLocation(record.origin);
+  const destination = normalizeTripLocation(record.destination);
+  const stops = (record.stops ?? []).flatMap((stop) => normalizeTripStop(stop) ?? []);
+  if (!origin || !destination || stops.length !== (record.stops ?? []).length) return null;
+
+  const country = resolveCountry(record.country);
+  const { departureMode, scheduledLocal } = getDeparture(record, getTripTimeZone(record.timeZone, country));
+  return {
+    country,
+    values: { origin, destination, stops, passengerCount: record.passengerCount ?? 1, departureMode, scheduledLocal },
+  };
+}
+
 export async function getPlannerTrip(userId: string, tripHistoryId: string, routeId: string): Promise<RestoredPlannerTrip | null> {
   if (!Types.ObjectId.isValid(tripHistoryId) || !routeId) return null;
   await connectMongoDB();
@@ -43,7 +79,7 @@ export async function getPlannerTrip(userId: string, tripHistoryId: string, rout
   if (!routes.some((route) => route.id === routeId) || !record.origin || !record.destination) return null;
   const country = resolveCountry(record.country);
   const timeZone = getTripTimeZone(record.timeZone, country);
-  const scheduledAt = record.departureMode === "scheduled" && record.scheduledAt ? new Date(record.scheduledAt).toISOString() : null;
+  const { scheduledAt, departureMode, scheduledLocal } = getDeparture(record, timeZone);
   const place = (value: StoredPlace) => ({
     label: value.label, lat: value.lat, lng: value.lng,
     ...(typeof value.dwellMinutes === "number" ? { dwellMinutes: value.dwellMinutes } : {}),
@@ -51,7 +87,6 @@ export async function getPlannerTrip(userId: string, tripHistoryId: string, rout
   return {
     country, tripHistoryId, selectedRouteId: routeId, routes, scheduledAt, timeZone,
     values: { origin: place(record.origin), destination: place(record.destination), stops: (record.stops ?? []).map(place),
-      passengerCount: record.passengerCount ?? 1, departureMode: scheduledAt ? "scheduled" : "now",
-      scheduledLocal: scheduledAt ? formatLocalDateTime(scheduledAt, timeZone) : null },
+      passengerCount: record.passengerCount ?? 1, departureMode, scheduledLocal },
   };
 }
