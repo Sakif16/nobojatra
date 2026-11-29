@@ -8,6 +8,7 @@ import {
   Info,
   X,
 } from "lucide-react";
+import Link from "next/link";
 import { useRef } from "react";
 import LoadError from "@/components/ui/load-error";
 import { SkeletonRows } from "@/components/ui/skeleton";
@@ -51,11 +52,13 @@ function AlertRow({
   alert,
   onDismiss,
   onSnooze,
+  onOpenLink,
   pending,
 }: {
   alert: AlertView;
   onDismiss: (id: string) => void;
   onSnooze: (id: string) => void;
+  onOpenLink: () => void;
   pending: boolean;
 }) {
   const Icon = alert.severity === "critical" ? AlertTriangle : Info;
@@ -63,8 +66,9 @@ function AlertRow({
   return (
     <li className={cn("border-b border-border px-1 py-1 last:border-b-0", pending && "opacity-50")}>
       <ListRow staticRow className="items-start" leading={<Icon className={cn("size-4", SEVERITY_STYLES[alert.severity])} aria-hidden />} title={alert.title}
-        meta={<><span className="mt-0.5 block line-clamp-1" title={alert.message}>{alert.message}</span><span className="mt-1 block text-[11px]">{timeAgo(alert.createdAt)}</span>
+        meta={<><span className={cn("mt-0.5 block", !alert.href && "line-clamp-1")} title={alert.message}>{alert.message}</span><span className="mt-1 block text-[11px]">{timeAgo(alert.createdAt)}</span>
           <span className="mt-2 flex flex-wrap gap-2">
+            {alert.href && <Link href={alert.href} onClick={onOpenLink} className="inline-flex items-center rounded-md border border-primary px-2 py-1 text-[11px] font-medium text-primary hover:bg-primary/10">View trip</Link>}
             <button type="button" onClick={() => onDismiss(alert.id)} disabled={pending} className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted disabled:pointer-events-none"><X className="size-3" aria-hidden /> Dismiss</button>
             <button type="button" onClick={() => onSnooze(alert.id)} disabled={pending} className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-[11px] font-medium text-muted-foreground hover:bg-muted disabled:pointer-events-none"><Clock3 className="size-3" aria-hidden /> Snooze 1h</button>
           </span></>} />
@@ -82,6 +86,7 @@ export default function NotificationCenter({
   onDismiss,
   onSnooze,
   onDismissAll,
+  onOpenLink,
   hasMore = false,
   loadingMore = false,
   onLoadMore,
@@ -97,6 +102,8 @@ export default function NotificationCenter({
   onDismiss: (id: string) => void;
   onSnooze: (id: string) => void;
   onDismissAll: () => void;
+  /** A link to a trip was followed. */
+  onOpenLink: () => void;
   /** True when there are older notifications than the ones listed. */
   hasMore?: boolean;
   loadingMore?: boolean;
@@ -150,7 +157,7 @@ export default function NotificationCenter({
         <div className="flex flex-col items-center gap-2 px-4 py-8 text-center">
           <Inbox className="size-5 text-muted-foreground" aria-hidden />
           <p className="text-xs text-muted-foreground">
-            You&apos;re all caught up. When you save a plan, its confirmation appears here.
+            You&apos;re all caught up. Saved plans and trip reminders appear here.
           </p>
         </div>
       )}
@@ -164,6 +171,7 @@ export default function NotificationCenter({
                 alert={alert}
                 onDismiss={onDismiss}
                 onSnooze={onSnooze}
+                onOpenLink={onOpenLink}
                 pending={pendingIds.includes(alert.id)}
               />
             ))}

@@ -15,6 +15,7 @@ import {
   type CountryCode,
 } from "@/lib/country-config";
 import dbConnect from "@/lib/mongodb";
+import { deleteSavedTripReminder, updateSavedTripReminderZone } from "@/lib/reminder-sync";
 import {
   DEFAULT_STOP_DWELL_MINUTES,
   type TripLocation,
@@ -332,7 +333,11 @@ export async function updateSavedTrip({
     throw error;
   }
 
-  return serializeSavedTrip(record.toObject() as StoredSavedTrip);
+  const trip = serializeSavedTrip(record.toObject() as StoredSavedTrip);
+  // Its reminder is for a time where the trip starts, which may have moved.
+  if (patch.trip) await updateSavedTripReminderZone(userId, savedTripId, trip.timeZone);
+
+  return trip;
 }
 
 export async function deleteSavedTrip(userId: string, savedTripId: string) {
@@ -341,6 +346,8 @@ export async function deleteSavedTrip(userId: string, savedTripId: string) {
   await dbConnect();
 
   const result = await SavedTrip.deleteOne({ _id: savedTripId, userId });
+  // Even if the trip had already gone, in case this failed last time.
+  await deleteSavedTripReminder(userId, savedTripId);
 
   return result.deletedCount > 0;
 }

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
+import RemindersProvider from "@/components/reminders/RemindersProvider";
 import PageContainer from "@/components/ui/page-container";
 import SavedTripsManager from "@/components/saved-trips/SavedTripsManager";
 import { resolveCountry } from "@/lib/country-config";
@@ -44,7 +45,9 @@ export default async function SavedTripsPage() {
 
   return (
     <PageContainer>
-      <SavedTripsManager savedPlaces={savedPlaces} />
+      <RemindersProvider>
+        <SavedTripsManager savedPlaces={savedPlaces} />
+      </RemindersProvider>
     </PageContainer>
   );
 }

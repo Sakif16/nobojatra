@@ -1,9 +1,11 @@
 "use client";
 
-import { ArrowRight, CalendarPlus, MapPin, Pencil, Plus, Trash2 } from "lucide-react";
+import { ArrowRight, Bell, CalendarPlus, MapPin, Pencil, Plus, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import WeeklyCalendarForm from "@/components/calendar/WeeklyCalendarForm";
+import ReminderForm, { ReminderSummary } from "@/components/reminders/ReminderForm";
+import { useReminders } from "@/components/reminders/RemindersProvider";
 import { useCountryConfig } from "@/components/country/CountryProvider";
 import type { SavedPlaceOption } from "@/components/map/PlaceAutocomplete";
 import { buttonVariants } from "@/components/ui/button";
@@ -47,6 +49,7 @@ export default function SavedTripsManager({
   // and the empty state have to name it — otherwise switching country looks
   // like the saved trips were lost.
   const { serviceAreaName } = useCountryConfig();
+  const { getReminder, reload: reloadReminders } = useReminders();
   const { data, failure, loading, retry, regionRef } = useLoad(
     "saved-trips",
     (signal) => requestJson<SavedTripsResponse>("/api/saved-trips", { signal, fallback: LOAD_FALLBACK }),
@@ -68,6 +71,8 @@ export default function SavedTripsManager({
   const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null);
   // The trip whose calendar form is open.
   const [calendarTripId, setCalendarTripId] = useState<string | null>(null);
+  // The trip whose reminder form is open.
+  const [reminderTripId, setReminderTripId] = useState<string | null>(null);
 
   function changeTrips(change: (current: SavedTripDetail[]) => SavedTripDetail[]) {
     if (!data) return;
@@ -174,6 +179,8 @@ export default function SavedTripsManager({
             // With no list loaded there is nothing to add it to, so load it.
             if (data) changeTrips((current) => editingTrip ? current.map((item) => item.id === trip.id ? trip : item) : [trip, ...current]);
             else retry();
+            // A new start can be in another time zone, which moves its reminder.
+            if (editingTrip) reloadReminders();
             setEditingTrip(null);
             setShowForm(false);
           }}
@@ -209,13 +216,22 @@ export default function SavedTripsManager({
       {shownTrips.map((trip) => (
         <li key={trip.id}>
           <ListRow staticRow className="flex-wrap" leading={<MapPin className="size-4 text-primary" aria-hidden />} title={trip.name}
-            meta={<><span className="block line-clamp-2">{trip.origin.label} → {trip.destination.label}</span><span className="block">{trip.passengerCount} passenger{trip.passengerCount === 1 ? "" : "s"}{trip.stops.length > 0 && ` · ${trip.stops.length} stop${trip.stops.length === 1 ? "" : "s"}`}{trip.avoidTolls && " · Avoids tolls"}</span></>}
+            meta={<><span className="block line-clamp-2">{trip.origin.label} → {trip.destination.label}</span><span className="block">{trip.passengerCount} passenger{trip.passengerCount === 1 ? "" : "s"}{trip.stops.length > 0 && ` · ${trip.stops.length} stop${trip.stops.length === 1 ? "" : "s"}`}{trip.avoidTolls && " · Avoids tolls"}</span>{getReminder("saved", trip.id) && <span className="block"><ReminderSummary kind="saved" targetId={trip.id} timeZone={trip.timeZone} /></span>}</>}
             trailing={<span className="flex flex-wrap items-center gap-1.5">
               <Link href={`/?savedTrip=${trip.id}`} className={buttonVariants({ variant: "outline_primary", size: "md" })}>Plan this trip <ArrowRight className="size-4" aria-hidden /></Link>
+              <span className="flex items-center gap-1.5">
+              <button type="button" aria-label={`Remind me: ${trip.name}`} aria-expanded={reminderTripId === trip.id} aria-controls={reminderTripId === trip.id ? `reminder-${trip.id}` : undefined} onClick={() => setReminderTripId((current) => current === trip.id ? null : trip.id)} className="rounded-md border border-border p-2 text-muted-foreground hover:bg-muted hover:text-foreground"><Bell className="size-4" aria-hidden /></button>
               <button type="button" aria-label={`Add ${trip.name} to calendar`} aria-expanded={calendarTripId === trip.id} aria-controls={calendarTripId === trip.id ? `calendar-${trip.id}` : undefined} onClick={() => setCalendarTripId((current) => current === trip.id ? null : trip.id)} className="rounded-md border border-border p-2 text-muted-foreground hover:bg-muted hover:text-foreground"><CalendarPlus className="size-4" aria-hidden /></button>
               <button type="button" aria-label={`Edit ${trip.name}`} onClick={() => { setEditingTrip(trip); openForm(); setConfirmingDeleteId(null); }} className="rounded-md border border-border p-2 text-muted-foreground hover:bg-muted hover:text-foreground"><Pencil className="size-4" aria-hidden /></button>
               <button type="button" aria-label={`Delete ${trip.name}`} aria-expanded={confirmingDeleteId === trip.id} onClick={() => setConfirmingDeleteId((current) => current === trip.id ? null : trip.id)} className="rounded-md border border-border p-2 text-muted-foreground hover:bg-muted hover:text-destructive"><Trash2 className="size-4" aria-hidden /></button>
+              </span>
             </span>} />
+
+          {reminderTripId === trip.id && (
+            <div className="mx-3 mb-3">
+              <ReminderForm id={`reminder-${trip.id}`} kind="saved" targetId={trip.id} tripName={trip.name} timeZone={trip.timeZone} departureAt={null} />
+            </div>
+          )}
 
           {calendarTripId === trip.id && (
             <WeeklyCalendarForm id={`calendar-${trip.id}`} savedTripId={trip.id} tripName={trip.name} timeZone={trip.timeZone} />

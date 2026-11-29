@@ -13,8 +13,8 @@ Covers the five requests below. A sixth, exports, was dropped on 2026-11-29
 
 Written 2026-11-29 against `main` at `98e7102`. **Status: steps 1,
 2 (2a, 2b and 2c) and 3 are built and tested. 4a is built, but importing its
-files into calendar apps hasn't been tested. The other steps haven't been
-started.**
+files into calendar apps hasn't been tested. 4b is built and tested. 4c and 4d
+are on hold, and step 5 hasn't been started.**
 
 ## Summary
 
@@ -606,6 +606,66 @@ Calendar and Apple Calendar.
 
 ### 4b. In-app reminders
 
+**Status (2026-11-29): built and tested.** `pnpm test` (394 tests, 33 of them
+new), lint, typecheck and the build pass. All 67 new checks pass in headless
+Chromium with the real database. The checks for step 1 (81) and 4a (49), which
+cover the same screens, also pass. The checks for 2a–2c and step 3 weren't
+rerun, because this step doesn't change those pages.
+
+- **No duplicates:** two open tabs that checked at the same moment each showed
+  the same single notification. Twelve checks at once, repeated five times,
+  added one notification each time.
+- **Do the tests catch mistakes?** Safety measures and rules were removed or
+  broken one at a time, 32 in all. At first, 4 weren't noticed, so tests were
+  added. All 32 are now caught. The most important gap was a very slow check
+  moving a reminder back to an earlier date.
+
+**Different from the original plan:**
+
+- **The notification key includes the lead time:**
+  `reminder:<id>:<departure time>:<lead minutes>`. With the planned key,
+  someone reminded an hour before who then chose 15 minutes would never have
+  got the second reminder.
+- **A notification can be taken back.** If the reminder is edited or deleted
+  while it's being sent, the check removes the notification it just added.
+  Deleting an account removes its reminders **before** its notifications, so
+  one being sent can't leave a notification behind.
+- **Reminders whose trip is gone are deleted, not disabled.** The controls are
+  on the trip, so nobody could have deleted a disabled one.
+- **Failed reminders go to the back of the queue,** so they can't use up every
+  check's limit of 5.
+- **The first check shows a pop-up too.** The count response now includes
+  `delivered`. Before, opening the app to a reminder due right then would only
+  have changed the number on the bell.
+- **Opening the bell closes any pop-ups,** because they covered the panel.
+
+**Worth knowing:**
+
+- The new `tripreminders` collection and its indexes are created when the app
+  uses them. Local testing has already created them in the shared database. No
+  existing records were changed. The `{ enabled, nextRunAt }` index is for 4c,
+  and nothing uses it yet.
+- Each notification check now makes one more database query. With nothing due,
+  it used the index and read no records.
+- Checks run when a page opens, when its tab gets focus, and once a minute
+  while it's visible. A reminder can therefore be up to a minute late. Pop-ups
+  close after 5.5 seconds, but the notification stays in the bell.
+- "Reminder finished" means that it was sent, or that the trip left first.
+- Snoozing still lasts an hour, so a reminder can come back after the trip has
+  left. The notification includes the departure time.
+- If several requests reach the limit of 20 at the same moment, all of them may
+  be refused. The limit still holds, and trying again works.
+- If someone changes a saved trip's start to another time zone at the exact
+  moment its reminder is created, the reminder can keep the old zone. It
+  corrects itself when it next runs, but one reminder could be missed.
+
+**Not tested:** real phones, other browsers, a real screen reader, or more than
+one server at a time. The browser checks were triggered by opening a page,
+focusing a tab, or calling the endpoint, not by waiting for the one-minute
+timer. Clock changes and time zone changes were tested only in code. So was
+making no provider calls: those tests block network requests and check which
+code is imported.
+
 **New model: `models/TripReminder.ts`**
 
 ```ts
@@ -665,6 +725,7 @@ Calendar and Apple Calendar.
    minutes".
 4. Create the notification with the key `reminder:<id>:<departure time>`. The
    existing unique index on `Alert` stops duplicates, including after a crash.
+   (The lead time was added to the key: see above.)
 5. Move to the next date, **only if the lease token and revision still match**.
    A late worker can't undo an edit or overwrite a newer claim.
 

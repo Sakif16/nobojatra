@@ -25,7 +25,8 @@ export default function ListRow({ leading, title, pill, meta, trailing, selected
   if (staticRow) return <div className={classes}>
     <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-secondary text-sm font-semibold text-foreground">{leading}</span>
     <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2 text-sm font-medium text-foreground">{title}{pill}</div>{meta && <div className="text-xs text-muted-foreground">{meta}</div>}</div>
-    {trailing && <div className="shrink-0">{trailing}</div>}
+    {/* Never wider than the row, so several buttons can wrap inside it. */}
+    {trailing && <div className="max-w-full shrink-0">{trailing}</div>}
   </div>;
   return <button {...props} type={type} aria-pressed={selected} className={classes}>{content}</button>;
 }

@@ -7,11 +7,13 @@ import {
   BellRing,
   X,
 } from "lucide-react";
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import NotificationCenter from "./NotificationCenter";
 import type { AlertView } from "./types";
 import { readJson } from "@/lib/read-json";
+import { REMINDERS_REFRESH_EVENT } from "@/lib/reminder-schedule";
 import { requestJson, toRequestFailure, type RequestFailure } from "@/lib/request-error";
 import Panel from "@/components/ui/panel";
 
@@ -30,7 +32,13 @@ const NOTIFICATIONS_REFRESH_EVENT = "notifications:refresh";
 const TOAST_DURATION_MS = 5_500;
 const TOAST_RECENT_WINDOW_MS = 90_000;
 
-type CountResponse = { success: boolean; unreadCount?: number; latestId?: string | null };
+type CountResponse = {
+  success: boolean;
+  unreadCount?: number;
+  latestId?: string | null;
+  /** How many reminders this check sent. */
+  delivered?: number;
+};
 type ListResponse = {
   alerts?: AlertView[];
   hasMore?: boolean;
@@ -82,9 +90,19 @@ function NotificationToast({
       <ToastIcon alert={alert} />
       <div className="min-w-0 flex-1">
         <p className="text-sm font-semibold text-foreground">{alert.title}</p>
-        <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">
+        {/* A reminder's departure time must not be cut off. */}
+        <p className={cn("mt-0.5 text-xs text-muted-foreground", !alert.href && "line-clamp-2")}>
           {alert.message}
         </p>
+        {alert.href && (
+          <Link
+            href={alert.href}
+            onClick={() => onClose(alert.id)}
+            className="mt-1.5 inline-block text-xs font-medium text-primary underline-offset-4 hover:underline"
+          >
+            View trip
+          </Link>
+        )}
       </div>
       <button
         type="button"
@@ -227,8 +245,15 @@ export default function NotificationBell() {
         setUnreadCountValue(payload.unreadCount);
         latestIdRef.current = latestId;
 
+        const delivered = (payload.delivered ?? 0) > 0;
+        // A page showing reminders now has an old one.
+        if (delivered) window.dispatchEvent(new Event(REMINDERS_REFRESH_EVENT));
+
         if (!countInitializedRef.current) {
           countInitializedRef.current = true;
+          // There is nothing to compare the first check with, but a reminder
+          // it sent is new, and may be for a trip that leaves in minutes.
+          if (delivered) void loadAlerts({ silent: true, surfaceLatest: true });
           return;
         }
 
@@ -281,7 +306,11 @@ export default function NotificationBell() {
 
   function handleOpenChange(nextOpen: boolean) {
     setOpen(nextOpen);
-    if (nextOpen) void loadAlerts();
+    if (!nextOpen) return;
+
+    // The panel lists them, and they would cover it.
+    setToasts([]);
+    void loadAlerts();
   }
 
   /** Fetches the page after the one already shown and adds it to the list. */
@@ -404,6 +433,7 @@ export default function NotificationBell() {
                 onDismiss={(id) => void mutateAlert(id, "read")}
                 onSnooze={(id) => void mutateAlert(id, "snooze")}
                 onDismissAll={() => void dismissAll()}
+                onOpenLink={() => setOpen(false)}
                 hasMore={nextCursor !== null}
                 loadingMore={loadingMore}
                 onLoadMore={() => void loadOlder()}

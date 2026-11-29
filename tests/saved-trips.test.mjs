@@ -19,9 +19,18 @@ const trip = {
   distanceMeters: 5000,
 };
 
+/** Records what saved trips ask of their reminders. tests/reminders covers the rest. */
+function reminderSync(calls = []) {
+  return {
+    calls,
+    deleteSavedTripReminder: async (...args) => void calls.push(["delete", ...args]),
+    updateSavedTripReminderZone: async (...args) => void calls.push(["zone", ...args]),
+  };
+}
+
 /** lib/saved-trips over an in-memory collection, with a count of provider calls. */
 function setup(stored = []) {
-  const calls = { created: [], providers: 0 };
+  const calls = { created: [], providers: 0, reminders: [] };
   const previousFetch = globalThis.fetch;
   globalThis.fetch = async () => {
     calls.providers += 1;
@@ -29,6 +38,7 @@ function setup(stored = []) {
   };
   const savedTrips = load("lib/saved-trips.ts", {
     "@/lib/mongodb": async () => {},
+    "@/lib/reminder-sync": reminderSync(calls.reminders),
     mongoose: validObjectId,
     "@/models/SavedTrip": {
       __esModule: true,
@@ -148,7 +158,7 @@ test("names stay unique, the list is capped, and a trip can be deleted", async (
     origin: trip.origin,
     destination: trip.destination,
   }));
-  const { savedTrips, restore } = setup(full);
+  const { savedTrips, calls, restore } = setup(full);
 
   try {
     await assert.rejects(
@@ -165,6 +175,11 @@ test("names stay unique, the list is capped, and a trip can be deleted", async (
     assert.equal(await savedTrips.deleteSavedTrip("user", full[0]._id), true);
     assert.equal(await savedTrips.deleteSavedTrip("user", "eeeeeeeeeeeeeeeeeeeeeeee"), false);
     assert.equal(await savedTrips.deleteSavedTrip("user", "not-an-id"), false);
+    // Its reminder goes too, even if the trip had already gone.
+    assert.deepEqual(calls.reminders, [
+      ["delete", "user", full[0]._id],
+      ["delete", "user", "eeeeeeeeeeeeeeeeeeeeeeee"],
+    ]);
   } finally {
     restore();
   }
@@ -193,11 +208,12 @@ test("notifications are counted without starting any background check", async ()
     "next/server": { ...nextServer, after: () => (afterCalls += 1) },
     "@/lib/auth": { auth: { api: { getSession: async () => ({ user: { id: "user" } }) } } },
     "@/lib/alerts": { getAlertDigest: async () => ({ unreadCount: 3, latestId: "newest" }) },
+    "@/lib/reminders": { deliverDueReminders: async () => 0 },
   });
 
   const response = await GET({ headers: new Headers() });
 
-  assert.deepEqual(response.body, { success: true, unreadCount: 3, latestId: "newest" });
+  assert.deepEqual(response.body, { success: true, unreadCount: 3, latestId: "newest", delivered: 0 });
   // The badge poll used to kick off an evaluation of the user's saved trips.
   assert.equal(afterCalls, 0);
 });
@@ -236,6 +252,7 @@ test("a notification carries what it says and when, and nothing about a conditio
   assert.equal(notification.message, "Uber X saved for Home to Office. Estimated fare: 120-150 BDT. This is not a booking.");
   assert.deepEqual(Object.keys(notification).sort(), [
     "createdAt",
+    "href",
     "id",
     "message",
     "readAt",
@@ -243,6 +260,8 @@ test("a notification carries what it says and when, and nothing about a conditio
     "snoozedUntil",
     "title",
   ]);
+  // Only a reminder links to a trip.
+  assert.equal(notification.href, null);
   assert.deepEqual(Object.keys(written[0].update.$setOnInsert).sort(), ["message", "severity", "title"]);
   // Retrying the same choice does not write a second notification.
   assert.equal(written[0].filter.dedupeKey, "trip-confirmed:trip-1");
@@ -297,6 +316,7 @@ function racingSetup({ existing, rivalLandsFirst }) {
   const deleted = [];
   const savedTrips = load("lib/saved-trips.ts", {
     "@/lib/mongodb": async () => {},
+    "@/lib/reminder-sync": reminderSync(),
     mongoose: validObjectId,
     "@/models/SavedTrip": {
       __esModule: true,
@@ -360,6 +380,7 @@ test("an edit made from a stale copy is refused instead of overwriting", async (
   const libraryFor = (stored) =>
     load("lib/saved-trips.ts", {
       "@/lib/mongodb": async () => {},
+      "@/lib/reminder-sync": reminderSync(),
       mongoose: validObjectId,
       "@/models/SavedTrip": { __esModule: true, default: { findOne: async () => stored } },
     });

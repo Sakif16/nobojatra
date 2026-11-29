@@ -21,6 +21,8 @@ import Pill from "@/components/ui/pill";
 import Chip from "@/components/ui/chip";
 import EmptyState from "@/components/ui/empty-state";
 import { AddToCalendarButton, CalendarLimits } from "@/components/calendar/CalendarDownload";
+import RemindersProvider from "@/components/reminders/RemindersProvider";
+import ScheduledReminder from "@/components/reminders/ScheduledReminder";
 import DepartureCountdown from "@/components/scheduled-trips/DepartureCountdown";
 
 type Props = {
@@ -76,6 +78,7 @@ export default function ScheduledTripsList({ trips }: Props) {
     <PageContainer>
       <div className="mb-6"><PageHeader title="Scheduled trips" back={{ href: "/", label: "Back to planner" }} subtitle="Upcoming planned departures. These are plans, not bookings." /></div>
       {trips.length === 0 ? <EmptyState icon={<CalendarClock className="size-8" />} title="No upcoming trips" description="Scheduled route searches will appear here once their departure time is in the future." action={<Link href="/" className={buttonVariants({ size: "md", className: "mt-2" })}>Plan a trip</Link>} /> : (
+        <RemindersProvider>
         <div className="space-y-4">
           <CalendarLimits className="text-xs text-muted-foreground" />
           {trips.map((trip) => {
@@ -107,6 +110,12 @@ export default function ScheduledTripsList({ trips }: Props) {
                   <p className="flex items-start gap-2"><Cloud className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden /><span>{trip.weatherUnavailable || !trip.weather ? "Weather not captured" : `${trip.weather.kind === "forecast" ? "Forecast when saved: " : "Weather when saved: "}${trip.weather.temperatureCelsius}°C · ${trip.weather.severityBand}`}</span></p>
                   <p className="flex items-start gap-2"><TrafficCone className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden /><span>{trip.trafficUnavailable || !trip.traffic ? hasLiveTraffic(trip.country) ? "Traffic not captured" : liveTrafficUnavailableMessage(trip.country) : `Traffic when saved: ${trip.traffic.congestionLevel} · ${trip.traffic.durationInTrafficMin} min`}</span></p>
                 </div>
+                <ScheduledReminder
+                  targetId={trip.id}
+                  tripName={`${trip.originLabel} to ${trip.destinationLabel}`}
+                  timeZone={trip.timeZone}
+                  departureAt={trip.scheduledAt}
+                />
                 {(trip.stops.length > 0 || trip.itinerary) && <div className="mt-4 border-t border-border pt-4">
                   <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Route details</p>
                   {trip.itinerary ? <div className="mt-2 space-y-2">{trip.itinerary.legs.map((leg, index) => <div key={`${trip.id}-${index}`} className="flex flex-col gap-1 text-sm text-muted-foreground sm:flex-row sm:items-center sm:justify-between"><span className="min-w-0 truncate text-foreground">{leg.fromLabel} → {leg.toLabel}</span><span className="shrink-0">{leg.distanceKm} km · {formatMinutes(leg.durationMin)}{leg.dwellAfterMin > 0 ? ` · ${formatMinutes(leg.dwellAfterMin)} wait` : ""}</span></div>)}</div> : <div className="mt-2 flex flex-wrap gap-2">{trip.stops.map((stop, index) => <Chip key={`${trip.id}-stop-${index}`} label>{stop.label}{stop.dwellMinutes != null ? ` · ${stop.dwellMinutes} min` : ""}</Chip>)}</div>}
@@ -115,6 +124,7 @@ export default function ScheduledTripsList({ trips }: Props) {
             </article>;
           })}
         </div>
+        </RemindersProvider>
       )}
     </PageContainer>
   );

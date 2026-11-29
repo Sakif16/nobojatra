@@ -17,6 +17,11 @@ test("another account cannot read, update or delete a saved trip", async () => {
   };
   const trips = load("lib/saved-trips.ts", {
     mongoose: mongo, "@/lib/mongodb": async () => {},
+    // Only ever asked about the caller's own reminders.
+    "@/lib/reminder-sync": {
+      deleteSavedTripReminder: async (userId, savedTripId) => { queries.push({ _id: savedTripId, userId }); },
+      updateSavedTripReminderZone: async () => assert.fail("no trip was changed"),
+    },
     "@/models/SavedTrip": {
       findOne,
       deleteOne: async (query) => { queries.push(query); return { deletedCount: query.userId === record.userId ? 1 : 0 }; },

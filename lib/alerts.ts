@@ -1,11 +1,12 @@
 // lib/alerts.ts
-// The read/write layer for in-app notifications: the bell badge, the list, and
-// the "Your plan is saved" notification written when a vehicle is chosen.
+// The read/write layer for in-app notifications: the bell badge, the list, the
+// "Your plan is saved" notification written when a vehicle is chosen, and the
+// reminders sent by lib/reminders.ts.
 //
 // The model and the /api/alerts routes keep the name "alert" from when
 // notifications were raised by watching saved trips for weather, traffic and
 // fare changes. That system is gone; what is left only tells the user about
-// things they did.
+// things they did, and reminders they turned on.
 //
 // One rule lives here and nowhere else: visibleAlertFilter(). The unread badge
 // and the notification list must agree on what "surfaced" means, so both call
@@ -46,6 +47,8 @@ export type AlertView = {
   readAt: string | null;
   snoozedUntil: string | null;
   createdAt: string;
+  /** Opens the trip a reminder is for. Null for other notifications. */
+  href: string | null;
 };
 
 type StoredAlert = {
@@ -56,7 +59,19 @@ type StoredAlert = {
   readAt?: Date | null;
   snoozedUntil?: Date | null;
   createdAt?: Date;
+  kind?: unknown;
+  targetId?: unknown;
 };
+
+/** Only these kinds of link exist. Anything else has none. */
+function getHref(kind: unknown, targetId: unknown) {
+  const id = String(targetId ?? "");
+  if (!Types.ObjectId.isValid(id)) return null;
+
+  if (kind === "scheduled") return `/trip-summary?tripHistoryId=${id}&source=history`;
+  if (kind === "saved") return `/?savedTrip=${id}`;
+  return null;
+}
 
 function toIso(value: Date | null | undefined) {
   return value ? new Date(value).toISOString() : null;
@@ -71,6 +86,7 @@ export function serializeAlert(record: StoredAlert): AlertView {
     readAt: toIso(record.readAt),
     snoozedUntil: toIso(record.snoozedUntil),
     createdAt: toIso(record.createdAt) ?? new Date(0).toISOString(),
+    href: getHref(record.kind, record.targetId),
   };
 }
 
@@ -200,6 +216,51 @@ function isDuplicateKeyError(error: unknown) {
   );
 }
 
+/** Writes a notification unless its key has been used. Null if it has. */
+async function insertOnce(
+  userId: string,
+  dedupeKey: string,
+  fields: Record<string, unknown>,
+): Promise<StoredAlert | null> {
+  try {
+    const result = await Alert.findOneAndUpdate(
+      { userId, dedupeKey },
+      { $setOnInsert: fields },
+      { upsert: true, returnDocument: "after", includeResultMetadata: true },
+    );
+
+    return result.lastErrorObject?.updatedExisting ? null : (result.value as StoredAlert);
+  } catch (error) {
+    if (isDuplicateKeyError(error)) return null;
+    throw error;
+  }
+}
+
+/** Adds a reminder's notification. Returns its id, or null if it was already sent. */
+export async function createReminderAlert({
+  userId,
+  dedupeKey,
+  ...fields
+}: {
+  userId: string;
+  dedupeKey: string;
+  kind: "scheduled" | "saved";
+  targetId: string;
+  title: string;
+  message: string;
+}): Promise<string | null> {
+  await dbConnect();
+
+  const alert = await insertOnce(userId, dedupeKey, { ...fields, severity: "info" });
+  return alert ? String(alert._id) : null;
+}
+
+/** Takes back a reminder that was edited or deleted while it was being sent. */
+export async function withdrawReminderAlert(userId: string, alertId: string) {
+  await dbConnect();
+  await Alert.deleteOne({ _id: alertId, userId });
+}
+
 export type CreateTripConfirmedAlertInput = {
   userId: string;
   tripHistoryId: string;
@@ -231,28 +292,13 @@ export async function createTripConfirmedAlert(
 ): Promise<AlertView | null> {
   await dbConnect();
 
-  const dedupeKey = `trip-confirmed:${input.tripHistoryId}`;
+  const alert = await insertOnce(input.userId, `trip-confirmed:${input.tripHistoryId}`, {
+    title: "Your plan is saved",
+    message: formatTripConfirmationMessage(input),
+    severity: "info",
+  });
 
-  try {
-    const result = await Alert.findOneAndUpdate(
-      { userId: input.userId, dedupeKey },
-      {
-        $setOnInsert: {
-          title: "Your plan is saved",
-          message: formatTripConfirmationMessage(input),
-          severity: "info",
-        },
-      },
-      { upsert: true, returnDocument: "after", includeResultMetadata: true },
-    );
-
-    if (result.lastErrorObject?.updatedExisting) return null;
-
-    return serializeAlert(result.value as StoredAlert);
-  } catch (error) {
-    if (isDuplicateKeyError(error)) return null;
-    throw error;
-  }
+  return alert ? serializeAlert(alert) : null;
 }
 
 /**
