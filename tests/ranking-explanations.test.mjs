@@ -29,9 +29,13 @@ function rank(options, { congestionLevel = "low", weatherBand = "low", priority 
 
 const COMPARATIVE = [
   "Lowest estimated fare",
+  "Among the lowest fares",
   "Highest estimated fare",
+  "Among the highest fares",
   "Shortest estimated time",
-  "Most comfortable option",
+  "Among the shortest times",
+  "Highest comfort rating",
+  "Joint-highest comfort rating",
 ];
 const claims = (entry) => [...entry.pros, ...entry.cons];
 const byName = (ranked) => Object.fromEntries(ranked.map((entry) => [entry.displayName, entry]));
@@ -42,7 +46,7 @@ test("a lone option is not the best, cheapest or fastest of anything", () => {
   assert.equal(only.bestFor, null);
   assert.deepEqual(claims(only).filter((claim) => COMPARATIVE.includes(claim)), []);
   // What is true of it on its own is still said.
-  assert.equal(only.pros.includes("High comfort"), true);
+  assert.equal(only.pros.includes("High comfort rating"), true);
 });
 
 test("options that tie on a measure do not lead it", () => {
@@ -59,7 +63,7 @@ test("options that tie on a measure do not lead it", () => {
     assert.equal(claims(entry).includes("Shortest estimated time"), false);
   }
   assert.equal(B.bestFor, "Comfort");
-  assert.equal(B.pros.includes("Most comfortable option"), true);
+  assert.equal(B.pros.includes("Highest comfort rating"), true);
   assert.equal(A.bestFor, null);
 });
 
@@ -146,14 +150,16 @@ test("a vehicle's time is shown as an estimate, and a lone option gets no score"
   const screen = fs.readFileSync(path.join(root, "components/FareResults.tsx"), "utf8");
 
   assert.match(screen, /est\. \$\{v\.ranking\.adjustedDurationMin\} min/);
-  assert.match(screen, /const showRanking = sort === 'best' && available\.length > 1/);
+  assert.match(screen, /const showRanking = sort === 'best' && available\.length > 1 && rankingSummary\?\.comparable === true/);
   assert.match(screen, /showRanking && v\.ranking && <span[^>]*>\s*<Pill[^>]*>\{riskBadgeLabel/);
   assert.match(screen, /nothing to rank it against/);
 });
 
 test("the ranking is served with the fares, and the old page sends its links there", () => {
   const api = fs.readFileSync(path.join(root, "app/api/fares/route.ts"), "utf8");
-  assert.match(api, /rankRouteOptions\(\{/);
+  assert.match(api, /rankRouteOptionsWithSummary\(\{/);
+  // With nothing to tell the options apart, none of them gets a place.
+  assert.match(api, /rankingSummary\.comparable \? ranked : \[\]/);
   assert.match(api, /ranking: rankingByKey\.get\(/);
   assert.equal(fs.existsSync(path.join(root, "app/api/best-options/route.ts")), false);
   assert.equal(fs.existsSync(path.join(root, "components/map/TripProgress.tsx")), false);

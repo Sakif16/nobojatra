@@ -8,6 +8,7 @@ import { useMemo, useState } from 'react'
 import {
   COUNTRY_CONFIG,
   DEFAULT_COUNTRY,
+  formatAmount,
   formatFare,
   type CountryCode,
 } from '@/lib/country-config'
@@ -22,6 +23,8 @@ import {
   sortFareOptions,
   type FareSort,
 } from '@/lib/fare-sorting'
+import type { RankingSummary, RideRank, RiskBasis } from '@/lib/ranking-core'
+import { describeCloseCall, describeFareOverlap, describeRanking, explainRide } from '@/lib/ranking-text'
 import { requestJson, toRequestFailure } from '@/lib/request-error'
 import { ROUTE_COLORS, type LatLng, type RouteResult } from '@/lib/routing'
 import { useLoad } from '@/lib/use-load'
@@ -88,17 +91,13 @@ interface FareOption {
 }
 
 type RiskBand = 'low' | 'moderate' | 'high'
-type RiskBasis = 'weather_and_traffic' | 'weather' | 'traffic' | 'none'
-type TravelPriority = 'time' | 'cost' | 'comfort'
-type ScoringWeights = Record<TravelPriority, number>
 
-interface FareRanking {
+interface FareRanking extends RideRank {
   rank: number
-  score: number
   adjustedDurationMin: number
   riskBand: RiskBand
   riskBasis: RiskBasis
-  bestFor: 'Speed' | 'Budget' | 'Comfort' | null
+  riskPenalty: number
   pros: string[]
   cons: string[]
 }
@@ -151,9 +150,12 @@ interface FaresApiResponse {
   map?: FareMap | null
   weather?: FareWeather | null
   weatherUnavailable?: boolean
+  /** The live traffic reading, when there was one. */
+  congestion?: object | null
   trafficUnavailable?: boolean
   timeZone?: string
-  scoringWeights?: ScoringWeights
+  /** How the options were compared, and whether they could be. */
+  rankingSummary?: RankingSummary
 }
 
 const ICONS: Record<string, string> = {
@@ -244,38 +246,6 @@ function getWeatherClassName(weather: FareWeather | null, unavailable: boolean) 
   return 'border-border bg-card text-muted-foreground'
 }
 
-const PRIORITY_LABELS: Array<{ value: TravelPriority; label: string }> = [
-  // The words the Profile priority uses, so the rule reads like the setting.
-  { value: 'time', label: 'time' },
-  { value: 'cost', label: 'cost' },
-  { value: 'comfort', label: 'comfort' },
-]
-
-/**
- * The "Best overall" rule in one sentence: the share each measure carries,
- * and which of weather and traffic counted against an option. It is the
- * whole rule; there is nothing else behind the order.
- *
- * Travel time only differs between vehicles where live traffic gives each
- * vehicle class its own speed. Where every option has the same time, the
- * sentence says time did not change the order rather than claim a share
- * that did nothing.
- */
-function scoringRule(weights: ScoringWeights, basis: RiskBasis, timesDiffer: boolean) {
-  const shares = PRIORITY_LABELS
-    .map((priority) => ({ label: priority.label, percent: Math.round(weights[priority.value] * 100) }))
-    .sort((first, second) => second.percent - first.percent)
-  const split = `${shares.slice(0, -1).map((share) => `${share.percent}% on ${share.label}`).join(', ')} and ${shares.at(-1)?.percent}% on ${shares.at(-1)?.label}`
-  const risk =
-    basis === 'weather_and_traffic' ? ', less a small deduction for weather and traffic risk.'
-      : basis === 'weather' ? ', less a small deduction for weather risk. Traffic is unknown, so it is not counted.'
-        : basis === 'traffic' ? ', less a small deduction for traffic risk. Weather is unknown, so it is not counted.'
-          : '. Weather and traffic are unknown, so risk is not counted.'
-  const time = timesDiffer ? '' : ' Every option has the same travel time here, so time does not change the order.'
-
-  return `Ranked ${split}${risk}${time} Your travel priority in Profile sets the shares.`
-}
-
 function scoreLabel(score: number) {
   if (!Number.isFinite(score)) return '0'
   return String(Math.max(0, Math.min(100, Math.round(score * 100))))
@@ -341,7 +311,7 @@ export default function FareResults({ tripHistoryId, routeId, initialSort = 'far
   const weatherUnavailable = Boolean(data?.weatherUnavailable)
   const timeZone = data?.timeZone ?? COUNTRY_CONFIG[country].timeZone
   const trafficUnavailable = Boolean(data?.trafficUnavailable)
-  const scoringWeights = data?.scoringWeights ?? null
+  const rankingSummary = data?.rankingSummary ?? null
   const features = useServerFeatures()
   const [selected, setSelected] = useState<string | null>(null)
   const [sort, setSort] = useState<FareSort>(initialSort)
@@ -392,10 +362,21 @@ export default function FareResults({ tripHistoryId, routeId, initialSort = 'far
   const weatherTitle = getWeatherTitle(weather, weatherUnavailable, features)
   const weatherDescription = getWeatherDescription(weatherUnavailable)
   const selectedOption = available.find((v) => `${v.provider}-${v.vehicleType}` === selected) ?? null
-  // Scores and tags only mean something against another option.
-  const showRanking = sort === 'best' && available.length > 1
-  const rankedTimes = new Set(available.flatMap((v) => v.ranking ? [v.ranking.adjustedDurationMin] : []))
-  const rankingBasis = available.find((v) => v.ranking)?.ranking?.riskBasis ?? 'none'
+  // Scores and tags only mean something against another option, and when
+  // something tells them apart.
+  const showRanking = sort === 'best' && available.length > 1 && rankingSummary?.comparable === true
+  const rankingBasis: RiskBasis = available.find((v) => v.ranking)?.ranking?.riskBasis
+    ?? (weather && data?.congestion ? 'weather_and_traffic' : weather ? 'weather' : data?.congestion ? 'traffic' : 'none')
+  // Best first, whichever order the list is in.
+  const rankedRides = results
+    .flatMap((v) => v.ranking ? [{ ...v, ...v.ranking }] : [])
+    .sort((first, second) => first.rank - second.rank)
+  const formatMoney = (amount: number) => formatAmount(amount, country)
+  const closeCall = showRanking ? describeCloseCall(rankedRides, rankingSummary, formatMoney) : null
+  const fareOverlap = showRanking ? describeFareOverlap(rankedRides, rankingSummary) : null
+  const explanations = new Map(showRanking
+    ? rankedRides.map((ride) => [`${ride.provider}-${ride.vehicleType}`, explainRide(ride, rankedRides, rankingSummary, formatMoney)])
+    : [])
 
   async function handleConfirm() {
     if (!selectedOption) return
@@ -475,10 +456,14 @@ export default function FareResults({ tripHistoryId, routeId, initialSort = 'far
                 <div role="group" aria-label="Sort options" className="flex flex-wrap gap-2">
                   {FARE_SORT_OPTIONS.map((option) => <Chip key={option.value} selected={sort === option.value} buttonProps={{ onClick: () => setSort(option.value) }}>{option.label}</Chip>)}
                 </div>
+                {closeCall && <p className="mt-3 rounded-xl border border-primary/30 bg-primary/10 px-3 py-2 text-xs leading-snug text-foreground">
+                  <span className="font-semibold">Close call.</span> {closeCall}
+                </p>}
                 {sort === 'best' && <p className="mt-2 text-xs leading-snug text-muted-foreground">
-                  {showRanking && scoringWeights
-                    ? scoringRule(scoringWeights, rankingBasis, rankedTimes.size > 1)
+                  {available.length > 1
+                    ? rankingSummary && describeRanking(rankingSummary, rankingBasis)
                     : 'Only one option fits this trip, so there is nothing to rank it against.'}
+                  {fareOverlap && ` ${fareOverlap}`}
                 </p>}
               </div>
               <div className="space-y-2">
@@ -489,9 +474,10 @@ export default function FareResults({ tripHistoryId, routeId, initialSort = 'far
                   return <ListRow key={key} selected={isSelected} disabled={confirming} onClick={() => { setSelected(isSelected ? null : key); setConfirmError(null) }}
                     leading={<span aria-hidden="true">{ICONS[key] ?? '🚘'}</span>}
                     title={v.displayName}
-                    pill={showRanking && v.ranking?.rank === 1 ? <Pill>#1</Pill> : undefined}
+                    pill={showRanking && v.ranking?.closeCall ? <Pill>Close call</Pill> : showRanking && v.ranking?.rank === 1 ? <Pill>#1</Pill> : undefined}
                     meta={<>
-                      <span className="block">{STARS(v.comfortScore)} · Capacity: {v.maxPassengers}{showRanking && v.ranking ? ` · est. ${v.ranking.adjustedDurationMin} min` : ''}</span>
+                      <span className="block"><span aria-hidden="true">{STARS(v.comfortScore)}</span><span className="sr-only">Comfort rating {v.comfortScore} out of 5</span> · Capacity: {v.maxPassengers}{showRanking && v.ranking ? ` · est. ${v.ranking.adjustedDurationMin} min` : ''}</span>
+                      {explanations.get(key) && <span className="mt-1 block text-foreground/80">{explanations.get(key)}</span>}
                       {showRanking && v.ranking && <span className="mt-1 flex flex-wrap gap-1">
                         <Pill className={cn('border text-[10px]', riskBadgeClass(v.ranking.riskBand, v.ranking.riskBasis))}>{riskBadgeLabel(v.ranking.riskBand, v.ranking.riskBasis)}</Pill>
                         <Pill className="text-[10px]">Score {scoreLabel(v.ranking.score)}</Pill>
@@ -528,7 +514,7 @@ export default function FareResults({ tripHistoryId, routeId, initialSort = 'far
             <h2 className="text-base font-semibold text-foreground">{selectedOption.displayName}</h2>
             <p className="mt-1 text-lg font-semibold tabular-nums text-foreground">{formatFare(selectedOption.fare.low, selectedOption.fare.high, country)}</p>
             {getFareSourceLabel(selectedOption.fareSource) && <p className="mt-1 text-xs text-muted-foreground">{getFareSourceLabel(selectedOption.fareSource)}</p>}
-            {showRanking && selectedOption.ranking && <p className="mt-3 text-sm font-medium text-foreground">#{selectedOption.ranking.rank} overall · Score {scoreLabel(selectedOption.ranking.score)} / 100</p>}
+            {showRanking && selectedOption.ranking && <p className="mt-3 text-sm font-medium text-foreground">{selectedOption.ranking.closeCall ? 'Close call' : `#${selectedOption.ranking.rank} overall`} · Score {scoreLabel(selectedOption.ranking.score)} / 100</p>}
             {confirmError && <p role="alert" className="mt-3 text-xs text-destructive">{confirmError}</p>}
             <button type="button" onClick={handleConfirm} disabled={confirming} className={buttonVariants({ size: 'form', className: 'mt-4' })}>{confirming ? 'Saving…' : 'Save plan'}</button>
             <p className="mt-2 text-center text-xs text-muted-foreground">This saves your choice. It does not book a ride.</p>

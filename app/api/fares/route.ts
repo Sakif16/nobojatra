@@ -14,8 +14,7 @@ import {
 } from "@/lib/fare-trip-context";
 import { getWeatherVehicleRestriction } from "@/lib/weather";
 import {
-  getPriorityWeights,
-  rankRouteOptions,
+  rankRouteOptionsWithSummary,
   type ScorableOption,
   type TravelPriority,
 } from "@/lib/route-scoring";
@@ -158,7 +157,7 @@ async function handlePost(req: NextRequest) {
   // travel priority sets the weights, and the scoring uses the live traffic
   // time where there is one. Options that cannot be used are not ranked.
   const scoringPriority = toTravelPriority(profile?.defaultTravelPriority);
-  const ranked = rankRouteOptions({
+  const { ranked, summary: rankingSummary } = rankRouteOptionsWithSummary({
     options: results satisfies ScorableOption[],
     baseDurationMin: traffic
       ? traffic.totals.durationInTrafficSec / 60 + dwellDurationMin
@@ -171,8 +170,10 @@ async function handlePost(req: NextRequest) {
     weatherBand: weather?.severityBand ?? null,
     priority: scoringPriority,
   });
+  // When nothing tells the options apart there is no order to give them, so
+  // nothing can be called the best.
   const rankingByKey = new Map(
-    ranked.map((option, index) => [
+    (rankingSummary.comparable ? ranked : []).map((option, index) => [
       `${option.provider}-${option.vehicleType}`,
       {
         rank: index + 1,
@@ -180,6 +181,10 @@ async function handlePost(req: NextRequest) {
         adjustedDurationMin: option.adjustedDurationMin,
         riskBand: option.riskBand,
         riskBasis: option.riskBasis,
+        riskPenalty: option.riskPenalty,
+        closeCall: option.closeCall,
+        leads: option.leads,
+        dearest: option.dearest,
         bestFor: option.bestFor,
         pros: option.pros,
         cons: option.cons,
@@ -241,7 +246,7 @@ async function handlePost(req: NextRequest) {
     trafficUnavailable,
     results: rankedResults,
     scoringPriority,
-    scoringWeights: getPriorityWeights(scoringPriority),
+    rankingSummary,
   });
 }
 

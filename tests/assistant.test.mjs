@@ -219,7 +219,7 @@ test("plan_trip plans, prices, and shows the result as a card", async () => {
   assert.equal(card.kind, "trip");
   assert.deepEqual(card.rides.map((ride) => ride.displayName), ["Bike", "Go", "Premier"]);
   assert.deepEqual(card.rides[0].tags, ["Cheapest"]);
-  assert.deepEqual(card.rides[2].tags, ["Best overall", "Most comfortable"]);
+  assert.deepEqual(card.rides[2].tags, ["Best overall", "Highest comfort rating"]);
   assert.equal(card.rides[0].fareText, "৳90–110");
   assert.equal(card.rides[0].sourceLabel, "Rate-card estimate");
   assert.equal(card.unavailable[0].displayName, "Tiny");
