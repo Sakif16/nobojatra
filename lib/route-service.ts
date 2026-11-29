@@ -12,7 +12,9 @@ import {
 } from "@/lib/provider-budget";
 import { calculateDistanceMeters } from "@/lib/trip-input";
 
-const ORS_BASE = "https://api.openrouteservice.org/v2/directions/driving-car/geojson";
+// HeiGIT, which runs OpenRouteService, shut down api.openrouteservice.org on
+// 2026-11-24. This is its replacement.
+const ORS_BASE = "https://api.heigit.org/openrouteservice/v2/directions/driving-car/geojson";
 const ORS_TIMEOUT_MS = 12_000;
 
 /**
@@ -103,6 +105,21 @@ function getOrsErrorCode(details: string) {
 }
 
 /**
+ * Whether a refusal is ORS's answer about the trip. Its errors are JSON with
+ * an `error`; a web page, or a 410 for an address that has been retired, comes
+ * from in front of it, and never looked at the trip.
+ */
+function isOrsAnswer(status: number, details: string) {
+  if (status === 410) return false;
+
+  try {
+    return Boolean((JSON.parse(details) as OrsErrorPayload | null)?.error);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * ORS refuses a point with no drivable road within its search radius, and its
  * message says which one by position ("…of specified coordinate 2: …"). Naming
  * the place lets the user move that pin instead of guessing among several.
@@ -119,21 +136,22 @@ function getUnroutablePointMessage(detail: string, waypointCount: number) {
   return `${describeWaypointRole(waypointIndex, waypointCount)} is not near a road a car can use. Pick a nearby point on a road.`;
 }
 
-function getFriendlyOrsMessage(status: number, detail: string) {
+function getFriendlyOrsMessage(status: number, detail: string, answered: boolean) {
   if (status === 401 || status === 403) {
     return "Routing service credentials need attention.";
-  }
-
-  if (status === 404) {
-    return "No drivable route was found between these places.";
   }
 
   if (status === 429) {
     return "Routing is busy right now. Please wait a moment and try again.";
   }
 
-  if (status >= 500) {
+  // Not a problem with the user's places, so they must not be blamed.
+  if (status >= 500 || !answered) {
     return "Routing service is temporarily unavailable.";
+  }
+
+  if (status === 404) {
+    return "No drivable route was found between these places.";
   }
 
   if (detail.toLowerCase().includes("point")) {
@@ -449,7 +467,7 @@ const ORS_ALTERNATIVES_LIMIT_ERROR = 2004;
 
 type DirectionsResult =
   | { ok: true; features: OrsFeature[] }
-  | { ok: false; status: number; detail: string; code: number | null };
+  | { ok: false; status: number; detail: string; code: number | null; answered: boolean };
 
 function isAlternativesRefusal(result: Extract<DirectionsResult, { ok: false }>) {
   return (
@@ -506,6 +524,7 @@ async function requestDirections(
       status: response.status,
       detail: getOrsErrorDetail(details),
       code: getOrsErrorCode(details),
+      answered: isOrsAnswer(response.status, details),
     };
   }
 
@@ -576,7 +595,7 @@ export async function fetchRouteSuggestions(
       `Routing request failed: ${result.status} ${result.detail}`,
       result.status === 429 ? 429 : 502,
       getUnroutablePointMessage(result.detail, waypoints.length) ??
-        getFriendlyOrsMessage(result.status, result.detail)
+        getFriendlyOrsMessage(result.status, result.detail, result.answered)
     );
   }
 

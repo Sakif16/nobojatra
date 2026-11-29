@@ -30,8 +30,10 @@ async function searchWith(answers, { stops = [] } = {}) {
   const previousKey = process.env.ORS_API_KEY;
   const previousFetch = globalThis.fetch;
   const requests = [];
+  const urls = [];
   process.env.ORS_API_KEY = "test-key";
-  globalThis.fetch = async (_url, init) => {
+  globalThis.fetch = async (url, init) => {
+    urls.push(url);
     requests.push(JSON.parse(init.body));
     return answers[requests.length - 1];
   };
@@ -46,7 +48,7 @@ async function searchWith(answers, { stops = [] } = {}) {
       (routes) => ({ routes }),
       (error) => ({ error, isRouteError: error instanceof RouteServiceError }),
     );
-    return { ...outcome, requests };
+    return { ...outcome, requests, urls };
   } finally {
     globalThis.fetch = previousFetch;
     if (previousKey === undefined) delete process.env.ORS_API_KEY;
@@ -91,6 +93,33 @@ test("no other routing failure is retried", async () => {
 
     assert.equal(isRouteError, true);
     assert.equal(error.userMessage, message);
+    assert.equal(requests.length, 1);
+  }
+});
+
+test("routes are asked for at the address that replaced api.openrouteservice.org", async () => {
+  const { routes, urls } = await searchWith([oneRoute]);
+
+  assert.equal(routes.length, 1);
+  assert.deepEqual(urls, ["https://api.heigit.org/openrouteservice/v2/directions/driving-car/geojson"]);
+});
+
+test("an answer that never looked at the trip is a service problem, not a place problem", async () => {
+  const page = (title) => async () => `<html><head><title>${title}</title></head><body>${title}</body></html>`;
+  const failures = [
+    // What the retired address answers, and what a wrong path answers.
+    { ok: false, status: 410, text: page("Deprecated HeiGIT API URL: end point moved") },
+    { ok: false, status: 404, text: page("404 Not Found") },
+    { ok: false, status: 400, text: page("Bad Request") },
+    { ok: false, status: 410, text: async () => JSON.stringify({ error: "This end point is gone" }) },
+  ];
+
+  for (const answer of failures) {
+    const { error, isRouteError, requests } = await searchWith([answer, oneRoute]);
+
+    assert.equal(isRouteError, true);
+    assert.equal(error.userMessage, "Routing service is temporarily unavailable.");
+    assert.equal(error.statusCode, 502);
     assert.equal(requests.length, 1);
   }
 });
