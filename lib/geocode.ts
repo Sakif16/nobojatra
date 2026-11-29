@@ -1,4 +1,7 @@
 import { readJson } from "@/lib/read-json";
+import { requestJson } from "@/lib/request-error";
+
+export const PLACE_SEARCH_FALLBACK = "Unable to load suggestions.";
 
 export type PlaceResult = {
   id?: string;
@@ -35,17 +38,12 @@ export async function searchPlaces(
     url.searchParams.set("country", country);
   }
 
-  const res = await fetch(url.toString(), { signal });
-
-  if (!res.ok) {
-    throw new Error("Unable to fetch place suggestions.");
-  }
-
-  const payload = await readJson<ApiResponse<PlaceResult[]>>(res);
-
-  if (!payload.success) {
-    throw new Error(payload.message ?? "Unable to fetch place suggestions.");
-  }
+  // Throws with the server's own message, such as the daily limit being
+  // reached. Every failure used to read "Unable to load suggestions."
+  const payload = await requestJson<{ data: PlaceResult[] }>(url.toString(), {
+    signal,
+    fallback: PLACE_SEARCH_FALLBACK,
+  });
 
   return payload.data;
 }

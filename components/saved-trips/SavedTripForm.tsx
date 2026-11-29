@@ -11,6 +11,7 @@ import { MAX_PASSENGER_COUNT, MIN_PASSENGER_COUNT } from "@/lib/trip-input";
 import { clampPassengerCount } from "@/lib/vehicle-capacity";
 import type { SavedTripDetail } from "./types";
 import { readJson } from "@/lib/read-json";
+import { getErrorMessage } from "@/lib/request-error";
 import StatusMessage from "@/components/ui/status-message";
 import Panel from "@/components/ui/panel";
 import { savedTripRequest } from "./saved-trip-request";
@@ -73,7 +74,7 @@ export default function SavedTripForm({
 
       onCreated(payload.trip);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save this trip.");
+      setError(getErrorMessage(err, "Could not save this trip."));
     } finally {
       setSubmitting(false);
     }

@@ -16,6 +16,7 @@ import {
 } from "@/lib/assistant/types";
 import type { CountryCode } from "@/lib/country-config";
 import { cn } from "@/lib/utils";
+import { getErrorMessage } from "@/lib/request-error";
 import { PlaceChoice, TripResult } from "./AssistantCards";
 import ChatList from "./ChatList";
 
@@ -163,7 +164,7 @@ function AssistantPanel({ country, open, setOpen }: { country: CountryCode; open
         setLoadError(null);
         setLoadedFor(country);
       } catch (error) {
-        if (!cancelled && version === loadVersion.current) setLoadError(error instanceof Error ? error.message : "Your chats could not be loaded.");
+        if (!cancelled && version === loadVersion.current) setLoadError(getErrorMessage(error, "Your chats could not be loaded."));
       }
     })();
 
@@ -229,7 +230,7 @@ function AssistantPanel({ country, open, setOpen }: { country: CountryCode; open
       const data = (await response.json()) as { chats: ChatSummary[] };
       if (version === loadVersion.current) setChats(data.chats);
     } catch (error) {
-      if (version === loadVersion.current) setListError(error instanceof Error ? error.message : "Your chats could not be loaded.");
+      if (version === loadVersion.current) setListError(getErrorMessage(error, "Your chats could not be loaded."));
     }
   }
 
@@ -256,7 +257,7 @@ function AssistantPanel({ country, open, setOpen }: { country: CountryCode; open
     } catch (error) {
       if (version !== loadVersion.current) return;
       setChatId(null);
-      setLoadError(error instanceof Error ? error.message : "That chat could not be loaded.");
+      setLoadError(getErrorMessage(error, "That chat could not be loaded."));
     } finally {
       if (version === loadVersion.current) {
         setLoadedFor(country);
@@ -282,7 +283,7 @@ function AssistantPanel({ country, open, setOpen }: { country: CountryCode; open
         setSuggestions([]);
       }
     } catch (error) {
-      setListError(error instanceof Error ? error.message : "That chat could not be deleted.");
+      setListError(getErrorMessage(error, "That chat could not be deleted."));
     }
   }
 
@@ -362,7 +363,7 @@ function AssistantPanel({ country, open, setOpen }: { country: CountryCode; open
           setEntries((current) => [...current, { id: nextId++, kind: "error", text: "Stopped." }]);
         }
       } else {
-        setEntries((current) => [...current, { id: nextId++, kind: "error", text: error instanceof Error ? error.message : "Something went wrong." }]);
+        setEntries((current) => [...current, { id: nextId++, kind: "error", text: getErrorMessage(error, "Something went wrong.") }]);
       }
     } finally {
       if (abortRef.current === controller) {

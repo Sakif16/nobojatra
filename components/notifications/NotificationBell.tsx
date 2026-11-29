@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import NotificationCenter from "./NotificationCenter";
 import type { AlertView } from "./types";
 import { readJson } from "@/lib/read-json";
+import { requestJson, toRequestFailure, type RequestFailure } from "@/lib/request-error";
 import Panel from "@/components/ui/panel";
 
 /**
@@ -23,6 +24,7 @@ import Panel from "@/components/ui/panel";
  * a minute and nothing else.
  */
 
+const LOAD_FALLBACK = "Could not load notifications. Please try again.";
 const POLL_INTERVAL_MS = 60_000;
 const NOTIFICATIONS_REFRESH_EVENT = "notifications:refresh";
 const TOAST_DURATION_MS = 5_500;
@@ -30,14 +32,12 @@ const TOAST_RECENT_WINDOW_MS = 90_000;
 
 type CountResponse = { success: boolean; unreadCount?: number; latestId?: string | null };
 type ListResponse = {
-  success: boolean;
   alerts?: AlertView[];
   hasMore?: boolean;
   nextCursor?: string | null;
   unreadCount?: number;
-  message?: string;
 };
-type MutationResponse = { success: boolean; unreadCount?: number; message?: string };
+type MutationResponse = { unreadCount?: number };
 
 type LoadAlertsOptions = {
   silent?: boolean;
@@ -104,7 +104,11 @@ export default function NotificationBell() {
   const [alerts, setAlerts] = useState<AlertView[]>([]);
   const [toasts, setToasts] = useState<AlertView[]>([]);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // A failed load and a failed action are separate: one offers to load again,
+  // the other leaves the list as it is.
+  const [loadFailure, setLoadFailure] = useState<RequestFailure | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const loadSequenceRef = useRef(0);
   const [pendingIds, setPendingIds] = useState<string[]>([]);
   // Where the loaded list ends, so "Load older" can ask for what comes next.
   const [nextCursor, setNextCursor] = useState<string | null>(null);
@@ -145,18 +149,19 @@ export default function NotificationBell() {
 
   const loadAlerts = useCallback(
     async ({ silent = false, surfaceLatest = false }: LoadAlertsOptions = {}) => {
+      // Opening the panel again, or retrying, replaces a load still on its way.
+      const sequence = silent ? loadSequenceRef.current : ++loadSequenceRef.current;
+
       if (!silent) {
         setLoading(true);
-        setError(null);
+        setLoadFailure(null);
+        setActionError(null);
       }
 
       try {
-        const response = await fetch("/api/alerts");
-        const payload = await readJson<ListResponse>(response);
-
-        if (!response.ok || !payload.success) {
-          throw new Error(payload.message ?? "Could not load notifications.");
-        }
+        const payload = await requestJson<ListResponse>("/api/alerts", { fallback: LOAD_FALLBACK });
+        if (sequence !== loadSequenceRef.current) return;
+        setLoadFailure(null);
 
         const nextAlerts = payload.alerts ?? [];
         // A background refresh replaces the first page and keeps any older
@@ -190,11 +195,11 @@ export default function NotificationBell() {
           if (newest) showToast(newest);
         }
       } catch (err) {
-        if (!silent) {
-          setError(err instanceof Error ? err.message : "Could not load notifications.");
+        if (!silent && sequence === loadSequenceRef.current) {
+          setLoadFailure(toRequestFailure(err, LOAD_FALLBACK));
         }
       } finally {
-        if (!silent) setLoading(false);
+        if (!silent && sequence === loadSequenceRef.current) setLoading(false);
       }
     },
     [setUnreadCountValue, showToast],
@@ -284,15 +289,13 @@ export default function NotificationBell() {
     if (!nextCursor || loadingMore) return;
 
     setLoadingMore(true);
-    setError(null);
+    setActionError(null);
 
     try {
-      const response = await fetch(`/api/alerts?before=${encodeURIComponent(nextCursor)}`);
-      const payload = await readJson<ListResponse>(response);
-
-      if (!response.ok || !payload.success) {
-        throw new Error(payload.message ?? "Could not load older notifications.");
-      }
+      const payload = await requestJson<ListResponse>(
+        `/api/alerts?before=${encodeURIComponent(nextCursor)}`,
+        { fallback: "Could not load older notifications." },
+      );
 
       setAlerts((current) => {
         const known = new Set(current.map((alert) => alert.id));
@@ -300,7 +303,7 @@ export default function NotificationBell() {
       });
       setNextCursor(payload.nextCursor ?? null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load older notifications.");
+      setActionError(toRequestFailure(err, "Could not load older notifications.").message);
     } finally {
       setLoadingMore(false);
     }
@@ -313,45 +316,41 @@ export default function NotificationBell() {
    */
   async function mutateAlert(alertId: string, action: "read" | "snooze") {
     setPendingIds((ids) => [...ids, alertId]);
+    setActionError(null);
 
     try {
-      const response = await fetch(`/api/alerts/${alertId}`, {
+      const payload = await requestJson<MutationResponse>(`/api/alerts/${alertId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action }),
+        fallback: "Could not update this notification.",
       });
-
-      const payload = await readJson<MutationResponse>(response);
-
-      if (!response.ok || !payload.success) {
-        throw new Error(payload.message ?? "Could not update this notification.");
-      }
 
       setAlerts((current) => current.filter((alert) => alert.id !== alertId));
       removeToast(alertId);
       if (typeof payload.unreadCount === "number") setUnreadCountValue(payload.unreadCount);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not update this notification.");
+      setActionError(toRequestFailure(err, "Could not update this notification.").message);
     } finally {
       setPendingIds((ids) => ids.filter((id) => id !== alertId));
     }
   }
 
   async function dismissAll() {
-    try {
-      const response = await fetch("/api/alerts/read-all", { method: "POST" });
-      const payload = await readJson<MutationResponse>(response);
+    setActionError(null);
 
-      if (!response.ok || !payload.success) {
-        throw new Error(payload.message ?? "Could not dismiss notifications.");
-      }
+    try {
+      const payload = await requestJson<MutationResponse>("/api/alerts/read-all", {
+        method: "POST",
+        fallback: "Could not dismiss notifications.",
+      });
 
       setAlerts([]);
       setNextCursor(null);
       setToasts([]);
       if (typeof payload.unreadCount === "number") setUnreadCountValue(payload.unreadCount);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not dismiss notifications.");
+      setActionError(toRequestFailure(err, "Could not dismiss notifications.").message);
     }
   }
 
@@ -398,7 +397,9 @@ export default function NotificationBell() {
               <NotificationCenter
                 alerts={alerts}
                 loading={loading}
-                error={error}
+                loadFailure={loadFailure}
+                actionError={actionError}
+                onRetry={() => void loadAlerts()}
                 pendingIds={pendingIds}
                 onDismiss={(id) => void mutateAlert(id, "read")}
                 onSnooze={(id) => void mutateAlert(id, "snooze")}

@@ -9,6 +9,7 @@ import { resolveLocationClass, MIN_CONFIDENCE } from "@/lib/image-location-class
 import type { PlaceResult } from "@/lib/geocode";
 import { cn } from "@/lib/utils";
 import Panel from "@/components/ui/panel";
+import { getErrorMessage } from "@/lib/request-error";
 import { Dialog } from "@base-ui/react/dialog";
 
 type Props = {
@@ -90,7 +91,7 @@ function ImageLocationModalContent({ onClose, onConfirm }: Omit<Props, "open">) 
       setStatus("done");
     } catch (err) {
       setErrorMessage(
-        err instanceof Error ? err.message : "Could not identify a location from this image.",
+        getErrorMessage(err, "Could not identify a location from this image."),
       );
       setStatus("error");
     }

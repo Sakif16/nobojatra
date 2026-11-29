@@ -12,7 +12,7 @@ import {
   TrafficCone,
 } from 'lucide-react'
 import Link from 'next/link'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import {
   formatFare,
   hasLiveTraffic,
@@ -22,7 +22,9 @@ import {
 import { buttonVariants } from '@/components/ui/button'
 import { getFareSourceLabel } from '@/lib/fare-source'
 import { buildPlanSummary } from '@/lib/plan-summary'
+import { requestJson } from '@/lib/request-error'
 import { formatTripDateTime } from '@/lib/trip-time'
+import { useLoad } from '@/lib/use-load'
 import { getWeatherReadingLabel } from '@/lib/weather-reading'
 import PageHeader from '@/components/ui/page-header'
 import PageContainer from '@/components/ui/page-container'
@@ -30,6 +32,7 @@ import Panel from '@/components/ui/panel'
 import Chip from '@/components/ui/chip'
 import ListRow from '@/components/ui/list-row'
 import EmptyState from '@/components/ui/empty-state'
+import LoadError from '@/components/ui/load-error'
 import { SkeletonRows } from '@/components/ui/skeleton'
 
 type WeatherBand = 'low' | 'moderate' | 'severe'
@@ -166,49 +169,35 @@ export default function TripSummary({
   tripHistoryId: string
   viewMode: 'confirmed' | 'history'
 }) {
-  const [trip, setTrip] = useState<TripSummaryDetail | null>(null)
-  const [loading, setLoading] = useState(true)
   const [copyStatus, setCopyStatus] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const { data, failure, retry, regionRef } = useLoad(
+    tripHistoryId,
+    (signal) => requestJson<{ trip: TripSummaryDetail }>(
+      `/api/trip-input/history/${encodeURIComponent(tripHistoryId)}`,
+      { signal, fallback: 'Something went wrong while loading this trip. Please try again.' },
+    ),
+    'Something went wrong while loading this trip. Please try again.',
+  )
+  const trip = data?.trip ?? null
 
-  useEffect(() => {
-    let active = true
-
-    fetch(`/api/trip-input/history/${tripHistoryId}`)
-      .then(async (r) => {
-        if (!r.ok) throw new Error('Trip lookup failed')
-        return r.json()
-      })
-      .then((d) => {
-        if (!active) return
-        if (!d?.success) throw new Error(d?.message ?? 'Trip lookup failed')
-        setTrip(d.trip)
-        setLoading(false)
-      })
-      .catch(() => {
-        if (!active) return
-        setError('Could not load this trip. It may not exist or may not have a saved plan yet.')
-        setLoading(false)
-      })
-
-    return () => {
-      active = false
-    }
-  }, [tripHistoryId])
-
-  if (loading) {
+  if (!trip) {
     return (
       <PageContainer width="narrow">
-          <SkeletonRows label="Loading trip summary…" />
-        </PageContainer>
-    )
-  }
-
-  if (error || !trip) {
-    return (
-      <PageContainer width="narrow">
-          <div role="alert"><EmptyState title="Trip not found" description={error ?? 'Trip not found.'} action={<Link href="/" className="text-sm font-medium text-primary hover:underline">Back to planner</Link>} /></div>
-        </PageContainer>
+        <div ref={regionRef} tabIndex={-1} className="outline-none">
+          {failure ? (
+            // Only a real 404 says the trip isn't there. A lost connection used
+            // to say so too, as if the plan had been deleted.
+            <LoadError
+              failure={failure}
+              title="Could not load this trip"
+              notFoundTitle="Trip not found"
+              notFoundMessage="It may have been deleted, or it may belong to another account."
+              onRetry={retry}
+              back={{ href: '/trip-history', label: 'View trip history' }}
+            />
+          ) : <SkeletonRows label="Loading trip summary…" />}
+        </div>
+      </PageContainer>
     )
   }
 
@@ -247,6 +236,7 @@ export default function TripSummary({
 
   return (
     <PageContainer width="narrow">
+      <div ref={regionRef} tabIndex={-1} className="outline-none">
         <div className="mb-6"><PageHeader title={title} back={{ href: '/', label: 'Back to planner' }} subtitle={trip.vehicle ? 'A saved plan is not a booking. No ride provider has been contacted.' : 'Route details from your trip history.'} /></div>
         <div className="flex flex-col gap-4">
           <Panel>
@@ -357,6 +347,7 @@ export default function TripSummary({
 
           </>}
         </div>
-      </PageContainer>
+      </div>
+    </PageContainer>
   )
 }
