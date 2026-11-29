@@ -1,8 +1,9 @@
 "use client";
 
-import { ArrowRight, MapPin, Pencil, Plus, Trash2 } from "lucide-react";
+import { ArrowRight, CalendarPlus, MapPin, Pencil, Plus, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import WeeklyCalendarForm from "@/components/calendar/WeeklyCalendarForm";
 import { useCountryConfig } from "@/components/country/CountryProvider";
 import type { SavedPlaceOption } from "@/components/map/PlaceAutocomplete";
 import { buttonVariants } from "@/components/ui/button";
@@ -65,6 +66,8 @@ export default function SavedTripsManager({
   const [editingTrip, setEditingTrip] = useState<SavedTripDetail | null>(null);
   // The trip whose delete button was pressed and is waiting to be confirmed.
   const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null);
+  // The trip whose calendar form is open.
+  const [calendarTripId, setCalendarTripId] = useState<string | null>(null);
 
   function changeTrips(change: (current: SavedTripDetail[]) => SavedTripDetail[]) {
     if (!data) return;
@@ -209,9 +212,14 @@ export default function SavedTripsManager({
             meta={<><span className="block line-clamp-2">{trip.origin.label} → {trip.destination.label}</span><span className="block">{trip.passengerCount} passenger{trip.passengerCount === 1 ? "" : "s"}{trip.stops.length > 0 && ` · ${trip.stops.length} stop${trip.stops.length === 1 ? "" : "s"}`}{trip.avoidTolls && " · Avoids tolls"}</span></>}
             trailing={<span className="flex flex-wrap items-center gap-1.5">
               <Link href={`/?savedTrip=${trip.id}`} className={buttonVariants({ variant: "outline_primary", size: "md" })}>Plan this trip <ArrowRight className="size-4" aria-hidden /></Link>
+              <button type="button" aria-label={`Add ${trip.name} to calendar`} aria-expanded={calendarTripId === trip.id} aria-controls={calendarTripId === trip.id ? `calendar-${trip.id}` : undefined} onClick={() => setCalendarTripId((current) => current === trip.id ? null : trip.id)} className="rounded-md border border-border p-2 text-muted-foreground hover:bg-muted hover:text-foreground"><CalendarPlus className="size-4" aria-hidden /></button>
               <button type="button" aria-label={`Edit ${trip.name}`} onClick={() => { setEditingTrip(trip); openForm(); setConfirmingDeleteId(null); }} className="rounded-md border border-border p-2 text-muted-foreground hover:bg-muted hover:text-foreground"><Pencil className="size-4" aria-hidden /></button>
               <button type="button" aria-label={`Delete ${trip.name}`} aria-expanded={confirmingDeleteId === trip.id} onClick={() => setConfirmingDeleteId((current) => current === trip.id ? null : trip.id)} className="rounded-md border border-border p-2 text-muted-foreground hover:bg-muted hover:text-destructive"><Trash2 className="size-4" aria-hidden /></button>
             </span>} />
+
+          {calendarTripId === trip.id && (
+            <WeeklyCalendarForm id={`calendar-${trip.id}`} savedTripId={trip.id} tripName={trip.name} timeZone={trip.timeZone} />
+          )}
 
           {/* Deleting cannot be undone, so the bin only asks. The trip goes
               when this is confirmed. */}

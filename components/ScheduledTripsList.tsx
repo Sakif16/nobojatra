@@ -20,6 +20,7 @@ import Panel from "@/components/ui/panel";
 import Pill from "@/components/ui/pill";
 import Chip from "@/components/ui/chip";
 import EmptyState from "@/components/ui/empty-state";
+import { AddToCalendarButton, CalendarLimits } from "@/components/calendar/CalendarDownload";
 import DepartureCountdown from "@/components/scheduled-trips/DepartureCountdown";
 
 type Props = {
@@ -76,6 +77,7 @@ export default function ScheduledTripsList({ trips }: Props) {
       <div className="mb-6"><PageHeader title="Scheduled trips" back={{ href: "/", label: "Back to planner" }} subtitle="Upcoming planned departures. These are plans, not bookings." /></div>
       {trips.length === 0 ? <EmptyState icon={<CalendarClock className="size-8" />} title="No upcoming trips" description="Scheduled route searches will appear here once their departure time is in the future." action={<Link href="/" className={buttonVariants({ size: "md", className: "mt-2" })}>Plan a trip</Link>} /> : (
         <div className="space-y-4">
+          <CalendarLimits className="text-xs text-muted-foreground" />
           {trips.map((trip) => {
             const action = getPrimaryAction(trip);
             return <article key={trip.id}>
@@ -96,7 +98,9 @@ export default function ScheduledTripsList({ trips }: Props) {
                       <Chip label>{trip.stops.length} stop{trip.stops.length === 1 ? "" : "s"}</Chip>
                     </div>
                   </div>
-                  <Link href={action.href} className={buttonVariants({ size: "md" })}>{action.label}</Link>
+                  <AddToCalendarButton tripHistoryId={trip.id} tripName={`${trip.originLabel} to ${trip.destinationLabel}`}>
+                    <Link href={action.href} className={buttonVariants({ size: "md" })}>{action.label}</Link>
+                  </AddToCalendarButton>
                 </div>
                 <div className="mt-4 space-y-2 border-t border-border pt-4 text-sm text-muted-foreground">
                   <p className="flex items-start gap-2"><Clock3 className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden /><span>Arrival: {trip.estimatedArrivalAt ? formatTripDateTime(trip.estimatedArrivalAt, trip.timeZone) : "Not available"} · Travel: {formatMinutes(trip.travelDurationMin)} · Wait: {formatMinutes(trip.dwellDurationMin)}</span></p>
