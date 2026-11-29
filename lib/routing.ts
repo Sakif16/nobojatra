@@ -36,6 +36,11 @@ export type RouteResult = {
    * shared, and a label belongs to the user who typed it.
    */
   accessGaps?: RouteAccessGap[];
+  /**
+   * How much of the route's distance is on toll roads, from 0 to 1. Absent
+   * when the service didn't say, which is not the same as 0.
+   */
+  tollShare?: number;
 };
 
 
@@ -142,6 +147,7 @@ type RoutesApiResponse =
 
 type FetchRoutesOptions = {
   passengerCount?: number;
+  avoidTolls?: boolean;
   departureMode?: "now" | "scheduled";
   scheduledAt?: string | null;
   /** Lets a caller drop a request that a newer one has replaced. */
@@ -225,6 +231,7 @@ export async function fetchRoutes(
       passengerCount: options.passengerCount ?? 1,
       departureMode: options.departureMode ?? "now",
       scheduledAt: options.scheduledAt ?? undefined,
+      avoidTolls: options.avoidTolls ?? false,
     }),
     signal: options.signal,
   });

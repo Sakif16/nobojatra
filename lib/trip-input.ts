@@ -2,6 +2,7 @@ import {
   DEFAULT_COUNTRY,
   getCountryConfig,
   getNominatimViewbox,
+  hasTollInfo,
   type CountryCode,
 } from "@/lib/country-config";
 import { localDateTimeToInstant, parseInstant } from "@/lib/trip-time";
@@ -106,6 +107,8 @@ export type TripValidationPayload = {
    * offset it is in ("…Z" or "…+06:00"). Used when `scheduledLocal` is absent.
    */
   scheduledAt?: unknown;
+  /** Absent means false. Ignored where there is no toll information. */
+  avoidTolls?: unknown;
 };
 
 /**
@@ -125,6 +128,7 @@ export type TripValidationErrors = {
   passengerCount?: string;
   departureMode?: string;
   scheduledAt?: string;
+  avoidTolls?: string;
 };
 
 export type ValidatedTripInput = {
@@ -137,6 +141,8 @@ export type ValidatedTripInput = {
   scheduledAt?: string;
   /** The IANA zone at the origin, which every time on this trip is read in. */
   timeZone: string;
+  /** Always false in a country without toll information. */
+  avoidTolls: boolean;
   /** Straight-line length of the itinerary: origin, each stop in order, destination. */
   distanceMeters: number;
 };
@@ -356,6 +362,14 @@ export function validateTripInput(
     }
   }
 
+  // Only true and false mean anything. Reading "false" as a yes, or an
+  // unknown value as a no, would plan a different trip from the one sent.
+  const canAvoidTolls = hasTollInfo(country);
+
+  if (canAvoidTolls && payload.avoidTolls != null && typeof payload.avoidTolls !== "boolean") {
+    errors.avoidTolls = "Avoid tolls must be on or off.";
+  }
+
   let distanceMeters = 0;
 
   // Skip when a waypoint already failed, so a "same place" or "too short"
@@ -402,6 +416,7 @@ export function validateTripInput(
       departureMode: departureMode as DepartureMode,
       ...(scheduledAt ? { scheduledAt } : {}),
       timeZone,
+      avoidTolls: canAvoidTolls && payload.avoidTolls === true,
       distanceMeters,
     },
   };

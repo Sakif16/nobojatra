@@ -212,6 +212,8 @@ async function handlePost(req: NextRequest) {
       durationMin,
       passengers,
       routeMidpoint,
+      // Left out when it isn't known, which is not the same as no tolls.
+      ...(typeof selectedRoute.tollShare === "number" ? { tollShare: selectedRoute.tollShare } : {}),
     },
     // Waypoints and geometry so the fares page can redraw the selected route
     // without re-running the routing request.

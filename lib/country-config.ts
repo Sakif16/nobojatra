@@ -61,6 +61,11 @@ export type CountryConfig = {
    * Brooklyn restaurant above Washington's Union Station.
    */
   suggestionFocus?: { lat: number; lng: number };
+  /**
+   * Whether routes say if they have tolls, and can avoid them. Off in
+   * Bangladesh, where how complete the toll data is hasn't been checked.
+   */
+  tollInfo: boolean;
   /** ISO 4217, stored on trip records so history renders in its own currency. */
   currency: string;
   currencySymbol: string;
@@ -164,6 +169,7 @@ export const COUNTRY_CONFIG: Record<CountryCode, CountryConfig> = {
     nominatimCountryCode: "bd",
     useBoundedViewbox: false,
     suggestionFocus: { lat: 23.8103, lng: 90.4125 },
+    tollInfo: false,
     currency: "BDT",
     currencySymbol: "৳",
     fallbackWeatherPoint: { lat: 23.8103, lng: 90.4125 },
@@ -194,6 +200,7 @@ export const COUNTRY_CONFIG: Record<CountryCode, CountryConfig> = {
     bounds: { west: -179.15, south: 18.9, east: -66.9, north: 71.4 },
     nominatimCountryCode: "us",
     useBoundedViewbox: false,
+    tollInfo: true,
     currency: "USD",
     currencySymbol: "$",
     fallbackWeatherPoint: { lat: 40.7128, lng: -74.006 },
@@ -215,6 +222,7 @@ export const COUNTRY_CONFIG: Record<CountryCode, CountryConfig> = {
     bounds: { west: -8.65, south: 49.85, east: 1.77, north: 60.86 },
     nominatimCountryCode: "gb",
     useBoundedViewbox: false,
+    tollInfo: true,
     currency: "GBP",
     currencySymbol: "£",
     fallbackWeatherPoint: { lat: 51.5072, lng: -0.1276 },
@@ -261,6 +269,11 @@ export function getTripTimeZone(timeZone: unknown, country: unknown): string {
   return typeof timeZone === "string" && config.timeZones.includes(timeZone)
     ? timeZone
     : config.timeZone;
+}
+
+/** Whether routes in a country have toll information, and can avoid tolls. */
+export function hasTollInfo(country: unknown): boolean {
+  return getCountryConfig(country).tollInfo;
 }
 
 export function hasLiveTraffic(country: unknown): boolean {

@@ -12,6 +12,9 @@ import { clampPassengerCount } from "@/lib/vehicle-capacity";
 import type { SavedTripDetail } from "./types";
 import { readJson } from "@/lib/read-json";
 import { getErrorMessage } from "@/lib/request-error";
+import { useCountry } from "@/components/country/CountryProvider";
+import AvoidTollsField from "@/components/map/AvoidTollsField";
+import { hasTollInfo } from "@/lib/country-config";
 import StatusMessage from "@/components/ui/status-message";
 import Panel from "@/components/ui/panel";
 import { savedTripRequest } from "./saved-trip-request";
@@ -42,6 +45,9 @@ export default function SavedTripForm({
   // count the form acts on is always inside the allowed range.
   const [passengerInput, setPassengerInput] = useState(String(initialTrip?.passengerCount ?? 1));
   const passengerCount = clampPassengerCount(passengerInput);
+  // Kept as it is when the trip is edited, even where the choice isn't shown.
+  const country = useCountry();
+  const [avoidTolls, setAvoidTolls] = useState(initialTrip?.avoidTolls ?? false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -59,7 +65,7 @@ export default function SavedTripForm({
       const response = await fetch(initialTrip ? `/api/saved-trips/${initialTrip.id}` : "/api/saved-trips", {
         method: initialTrip ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(savedTripRequest({ name, origin, destination, passengerCount, initialTrip })),
+        body: JSON.stringify(savedTripRequest({ name, origin, destination, passengerCount, avoidTolls, initialTrip })),
       });
 
       const payload = await readJson<{
@@ -155,6 +161,8 @@ export default function SavedTripForm({
           />
         </div>
       </div>
+
+      {hasTollInfo(country) && <AvoidTollsField checked={avoidTolls} onChange={setAvoidTolls} />}
 
       {error && <StatusMessage size="sm">{error}</StatusMessage>}
 

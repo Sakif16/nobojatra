@@ -2,6 +2,7 @@
 
 import { ArrowRight } from "lucide-react";
 import type { RouteResult, TripTrafficResult } from "@/lib/routing";
+import { getTollLabel } from "@/lib/route-comparison";
 import { buttonVariants } from "@/components/ui/button";
 import Chip from "@/components/ui/chip";
 import Panel from "@/components/ui/panel";
@@ -33,7 +34,8 @@ export default function RouteDetailCard({ route, origin, destination, passengers
       : liveTrafficAvailable && trafficError
         ? "Traffic unavailable"
         : "No live traffic";
-  const facts = [`${route.distanceKm} km`, `${route.durationMin} min`, trafficLabel, `${passengers} ${passengers === 1 ? "passenger" : "passengers"}`];
+  const tollLabel = getTollLabel(route);
+  const facts = [`${route.distanceKm} km`, `${route.durationMin} min`, trafficLabel, `${passengers} ${passengers === 1 ? "passenger" : "passengers"}`, ...(tollLabel ? [tollLabel] : [])];
 
   return (
     <section aria-label="Selected route details" className="planner-fade-up" style={{ animationDelay: "1100ms" }}>

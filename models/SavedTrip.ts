@@ -66,6 +66,12 @@ const SavedTripSchema = new Schema(
       max: 8,
       default: 1,
     },
+    // Whether to avoid toll roads when it is planned. Absent on older trips,
+    // which don't.
+    avoidTolls: {
+      type: Boolean,
+      default: false,
+    },
     // The IANA zone at the origin. Null on records written before it was
     // stored, which read back in the country's default zone.
     timeZone: {

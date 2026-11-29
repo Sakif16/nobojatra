@@ -18,6 +18,21 @@ const ORS_BASE = "https://api.heigit.org/openrouteservice/v2/directions/driving-
 const ORS_TIMEOUT_MS = 12_000;
 
 /**
+ * How long to wait for alternatives before asking for one route instead.
+ *
+ * Alternatives can take far longer to find than one route. A 76 km trip in
+ * New Jersey took 14 to 17 s with them and 0.9 s without. Avoiding tolls can
+ * make it worse, by turning a short trip into a very long one: Staten Island
+ * to Brooklyn (5 km apart) is 527 km without tolls, which took 2.8 s for one
+ * route, and alternatives hadn't arrived after 60 s. Without the retry, both
+ * looked like an outage.
+ *
+ * Searches of up to about 64 km that don't avoid tolls took up to 8.8 s, so
+ * this leaves them room to finish.
+ */
+const ALTERNATIVES_TIMEOUT_MS = 10_000;
+
+/**
  * ORS caps its alternative-routes algorithm at a 100 km routed distance. Roads
  * wander, so a straight line always understates the routed distance — 70 km of
  * straight line can easily route to over 100. The margin keeps us clear of the
@@ -37,7 +52,16 @@ type OrsFeature = {
     summary: { distance: number; duration: number };
     segments: Array<{ distance: number; duration: number; steps: unknown[] }>;
     way_points: number[];
+    /** Present only when asked for with `extra_info`. */
+    extras?: { tollways?: { summary?: unknown } };
   };
+};
+
+export type RouteOptions = {
+  /** Ask for routes without toll roads. They may still have some. */
+  avoidTolls?: boolean;
+  /** Ask how much of each route is on toll roads. */
+  includeTolls?: boolean;
 };
 
 type RouteWaypoint = LatLng & {
@@ -53,12 +77,15 @@ type OrsErrorPayload = {
 export class RouteServiceError extends Error {
   statusCode: number;
   userMessage: string;
+  /** The service took too long, rather than failing. */
+  timedOut: boolean;
 
-  constructor(message: string, statusCode: number, userMessage: string) {
+  constructor(message: string, statusCode: number, userMessage: string, timedOut = false) {
     super(message);
     this.name = "RouteServiceError";
     this.statusCode = statusCode;
     this.userMessage = userMessage;
+    this.timedOut = timedOut;
   }
 }
 
@@ -136,6 +163,8 @@ function getUnroutablePointMessage(detail: string, waypointCount: number) {
   return `${describeWaypointRole(waypointIndex, waypointCount)} is not near a road a car can use. Pick a nearby point on a road.`;
 }
 
+const NO_ROUTE_MESSAGE = "No drivable route was found between these places.";
+
 function getFriendlyOrsMessage(status: number, detail: string, answered: boolean) {
   if (status === 401 || status === 403) {
     return "Routing service credentials need attention.";
@@ -151,7 +180,7 @@ function getFriendlyOrsMessage(status: number, detail: string, answered: boolean
   }
 
   if (status === 404) {
-    return "No drivable route was found between these places.";
+    return NO_ROUTE_MESSAGE;
   }
 
   if (detail.toLowerCase().includes("point")) {
@@ -260,7 +289,46 @@ function sampleRoutePoints(coords: [number, number][]) {
   }).filter((coord): coord is [number, number] => Boolean(coord));
 }
 
+/**
+ * How much of a route is on toll roads, from 0 to 1. The summary gives each
+ * kind of road's share as a percentage, where a value of 0 means no toll.
+ * Undefined unless it covers the whole route: part of an answer could leave
+ * out the part with the tolls.
+ */
+function getTollShare(feature: OrsFeature): number | undefined {
+  const summary = feature.properties.extras?.tollways?.summary;
+  if (!Array.isArray(summary) || summary.length === 0) return undefined;
+
+  let total = 0;
+  let tolls = 0;
+
+  for (const entry of summary as Array<{ value?: unknown; amount?: unknown } | null>) {
+    const value = entry?.value;
+    const amount = entry?.amount;
+
+    if (
+      typeof value !== "number" || !Number.isFinite(value) ||
+      typeof amount !== "number" || !Number.isFinite(amount) || amount < 0
+    ) {
+      return undefined;
+    }
+
+    total += amount;
+    if (value !== 0) tolls += amount;
+  }
+
+  // The percentages are rounded, so they can be slightly off 100.
+  if (total < 99 || total > 101) return undefined;
+
+  return Math.min(1, Math.round((tolls / total) * 10_000) / 10_000);
+}
+
 function areDuplicateRoutes(first: RouteResult, second: RouteResult) {
+  // A route with tolls and one without are a real choice, however alike.
+  if (Boolean(first.tollShare) !== Boolean(second.tollShare)) {
+    return false;
+  }
+
   const distanceDelta = Math.abs(first.distanceKm - second.distanceKm);
   const durationDelta = Math.abs(first.durationMin - second.durationMin);
 
@@ -443,6 +511,7 @@ function mapOrsFeatureToRoute(
     return gapMeters > ACCESS_GAP_THRESHOLD_METERS ? [{ waypointIndex, gapMeters }] : [];
   });
 
+  const tollShare = getTollShare(feature);
   const travelDurationMin = roundMinutes(feature.properties.summary.duration);
   const dwellDurationMin = legs.reduce(
     (total, leg) => total + (leg.dwellAfterMin ?? 0),
@@ -459,6 +528,7 @@ function mapOrsFeatureToRoute(
     durationMin: travelDurationMin + dwellDurationMin,
     legs,
     ...(accessGaps.length > 0 ? { accessGaps } : {}),
+    ...(tollShare === undefined ? {} : { tollShare }),
   };
 }
 
@@ -478,6 +548,29 @@ function isAlternativesRefusal(result: Extract<DirectionsResult, { ok: false }>)
   );
 }
 
+const isTimeout = (error: unknown) => (error as { name?: unknown } | null)?.name === "TimeoutError";
+
+function unreachable(error: unknown) {
+  return new RouteServiceError(
+    error instanceof Error ? error.message : "OpenRouteService request failed",
+    503,
+    "Routing service is temporarily unavailable.",
+    isTimeout(error)
+  );
+}
+
+/**
+ * Reads an answer's body. The time limit covers this too, so it can run out
+ * after the answer has started: that is the same as never getting one.
+ */
+async function readBody<T>(read: () => Promise<T>): Promise<T> {
+  try {
+    return await read();
+  } catch (error) {
+    throw isTimeout(error) ? unreachable(error) : error;
+  }
+}
+
 /**
  * One directions request. A refusal from ORS comes back as a value, so the
  * caller can tell which refusal it was; failing to reach ORS at all, or having
@@ -485,7 +578,8 @@ function isAlternativesRefusal(result: Extract<DirectionsResult, { ok: false }>)
  */
 async function requestDirections(
   apiKey: string,
-  body: Record<string, unknown>
+  body: Record<string, unknown>,
+  timeoutMs = ORS_TIMEOUT_MS
 ): Promise<DirectionsResult> {
   // Counted per request, so a retry is paid for like any other call.
   try {
@@ -506,18 +600,14 @@ async function requestDirections(
         "Content-Type": "application/json",
       },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(ORS_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (error) {
-    throw new RouteServiceError(
-      error instanceof Error ? error.message : "OpenRouteService request failed",
-      503,
-      "Routing service is temporarily unavailable."
-    );
+    throw unreachable(error);
   }
 
   if (!response.ok) {
-    const details = await response.text();
+    const details = await readBody(() => response.text());
 
     return {
       ok: false,
@@ -528,7 +618,7 @@ async function requestDirections(
     };
   }
 
-  const geojson = (await response.json()) as { features?: OrsFeature[] };
+  const geojson = await readBody(() => response.json() as Promise<{ features?: OrsFeature[] }>);
 
   return { ok: true, features: geojson.features ?? [] };
 }
@@ -536,7 +626,8 @@ async function requestDirections(
 export async function fetchRouteSuggestions(
   origin: LatLng,
   destination: LatLng,
-  stops: RouteWaypoint[] = []
+  stops: RouteWaypoint[] = [],
+  { avoidTolls = false, includeTolls = false }: RouteOptions = {}
 ) {
   const apiKey = getOrsApiKey();
 
@@ -551,9 +642,14 @@ export async function fetchRouteSuggestions(
   const waypoints: RouteWaypoint[] = [origin, ...stops, destination];
   const coordinates = waypoints.map((p) => [p.lng, p.lat]);
   const hasStops = stops.length > 0;
-  const body: Record<string, unknown> = {
+  // What every request for this trip must keep, including a retry: dropping
+  // the toll options there would bring the toll roads back.
+  const baseBody: Record<string, unknown> = {
     coordinates,
+    ...(avoidTolls ? { options: { avoid_features: ["tollways"] } } : {}),
+    ...(includeTolls ? { extra_info: ["tollways"] } : {}),
   };
+  const body = { ...baseBody };
 
   // ORS rejects alternative_routes outright once the approximate route distance
   // passes 100 km ("error code 2004"), and it judges that on its own routed
@@ -578,7 +674,20 @@ export async function fetchRouteSuggestions(
     };
   }
 
-  let result = await requestDirections(apiKey, body);
+  let result: DirectionsResult;
+
+  if ("alternative_routes" in body) {
+    try {
+      result = await requestDirections(apiKey, body, ALTERNATIVES_TIMEOUT_MS);
+    } catch (error) {
+      // One route is better than an error. Only for taking too long, though:
+      // anything else would fail the same way again.
+      if (!(error instanceof RouteServiceError && error.timedOut)) throw error;
+      result = await requestDirections(apiKey, baseBody);
+    }
+  } else {
+    result = await requestDirections(apiKey, body);
+  }
 
   // The margin above is a straight line; ORS applies its 100 km limit to the
   // road distance, so a winding trip can still be refused alternatives. That
@@ -587,15 +696,21 @@ export async function fetchRouteSuggestions(
   // Nothing else is retried: an outage, a bad key or an unroutable point would
   // only fail the same way twice.
   if (!result.ok && "alternative_routes" in body && isAlternativesRefusal(result)) {
-    result = await requestDirections(apiKey, { coordinates });
+    result = await requestDirections(apiKey, baseBody);
   }
 
   if (!result.ok) {
+    const message =
+      getUnroutablePointMessage(result.detail, waypoints.length) ??
+      getFriendlyOrsMessage(result.status, result.detail, result.answered);
+
     throw new RouteServiceError(
       `Routing request failed: ${result.status} ${result.detail}`,
       result.status === 429 ? 429 : 502,
-      getUnroutablePointMessage(result.detail, waypoints.length) ??
-        getFriendlyOrsMessage(result.status, result.detail, result.answered)
+      // Only when the service looked at the trip and found no way through.
+      avoidTolls && message === NO_ROUTE_MESSAGE
+        ? `${NO_ROUTE_MESSAGE} Try turning off “Avoid tolls”.`
+        : message
     );
   }
 

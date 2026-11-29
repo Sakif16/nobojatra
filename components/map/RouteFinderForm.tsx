@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import PlaceAutocomplete, { type SavedPlaceOption } from "./PlaceAutocomplete";
 import ImageLocationModal from "./ImageLocationModal";
+import AvoidTollsField from "./AvoidTollsField";
 import type { PlaceResult } from "@/lib/geocode";
 import { reverseGeocode } from "@/lib/geocode";
 import {
@@ -25,7 +26,7 @@ import {
   getServiceAreaName,
   isInsideServiceArea,
 } from "@/lib/trip-input";
-import { COUNTRY_CONFIG } from "@/lib/country-config";
+import { COUNTRY_CONFIG, hasTollInfo } from "@/lib/country-config";
 import { formatLocalDateTime } from "@/lib/trip-time";
 import { useCountry } from "@/components/country/CountryProvider";
 import { buttonVariants } from "@/components/ui/button";
@@ -44,6 +45,7 @@ export type RouteFormValues = {
   destination: PlaceResult;
   stops: RouteStopValue[];
   passengerCount: number;
+  avoidTolls: boolean;
   departureMode: "now" | "scheduled";
   /**
    * The scheduled departure as a wall-clock time at the origin
@@ -160,6 +162,8 @@ export default function RouteFinderForm({
   const [passengers, setPassengers] = useState(
     initialValues?.passengerCount ?? defaultPassengerCount
   );
+  const canAvoidTolls = hasTollInfo(country);
+  const [avoidTolls, setAvoidTolls] = useState(canAvoidTolls && (initialValues?.avoidTolls ?? false));
   const [mode, setMode] = useState<"now" | "schedule">(
     initialValues?.departureMode === "scheduled" ? "schedule" : "now"
   );
@@ -359,14 +363,14 @@ export default function RouteFinderForm({
   });
 
   useEffect(() => {
-    const inputs = [origin, destination, stops, passengers, mode, scheduledTime];
+    const inputs = [origin, destination, stops, passengers, avoidTolls, mode, scheduledTime];
     const previous = lastInputsRef.current;
     lastInputsRef.current = inputs;
 
     if (previous && inputs.some((input, index) => input !== previous[index])) {
       inputChangeRef.current?.();
     }
-  }, [origin, destination, stops, passengers, mode, scheduledTime]);
+  }, [origin, destination, stops, passengers, avoidTolls, mode, scheduledTime]);
 
   // Edit and Done each hide the button that was pressed, which would drop
   // keyboard focus to the page. Focus moves to the button that replaces it.
@@ -427,6 +431,7 @@ export default function RouteFinderForm({
       destination,
       stops: validStops,
       passengerCount: passengers,
+      avoidTolls,
       departureMode: mode === "schedule" ? "scheduled" : "now",
       scheduledLocal: mode === "schedule" && scheduledTime ? scheduledTime : null,
     });
@@ -438,7 +443,7 @@ export default function RouteFinderForm({
         <div className="flex items-center gap-3 rounded-xl border border-border bg-background/50 p-3">
           <p className="min-w-0 flex-1 text-sm text-foreground">
             <span className="block truncate font-medium">{originLabel.split(",")[0]} → {destinationLabel.split(",")[0]}</span>
-            <span className="text-xs text-muted-foreground">{passengers} passenger{passengers === 1 ? "" : "s"} · {mode === "now" ? "Now" : "Scheduled"}{stops.length > 0 ? ` · ${stops.length} stop${stops.length === 1 ? "" : "s"}` : ""}</span>
+            <span className="text-xs text-muted-foreground">{passengers} passenger{passengers === 1 ? "" : "s"} · {mode === "now" ? "Now" : "Scheduled"}{stops.length > 0 ? ` · ${stops.length} stop${stops.length === 1 ? "" : "s"}` : ""}{avoidTolls ? " · Avoiding tolls" : ""}</span>
           </p>
           <button ref={editButtonRef} type="button" onClick={() => { moveFocusRef.current = true; onEdit?.(); }} className="rounded-lg border border-border px-3 py-1.5 text-sm text-foreground hover:bg-muted">Edit</button>
         </div>
@@ -589,6 +594,8 @@ export default function RouteFinderForm({
           Stops ({stops.length}/{MAX_STOPS}) <Plus size={14} aria-hidden="true" className="shrink-0 text-muted-foreground" />
         </Chip>
       </div>
+
+      {canAvoidTolls && <AvoidTollsField checked={avoidTolls} onChange={setAvoidTolls} />}
 
       {mode === "schedule" && (
         <div className="space-y-1.5">

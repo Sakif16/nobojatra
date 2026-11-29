@@ -146,7 +146,7 @@ Server-side routing, place search, traffic, weather and live fare requests have 
 
 | Service | Used for | When it is unset, fails, or runs out of budget |
 |---|---|---|
-| OpenRouteService | Routes, distance and time | Required. When alternatives exceed the provider’s distance limit, routing retries for one route; other provider errors are shown. If routing fails entirely, the planner shows an error and nothing further can be planned |
+| OpenRouteService | Routes, distance and time | Required. When alternatives exceed the provider’s distance limit or take over 10 seconds, routing retries for one route, which counts as another call; other provider errors are shown. If routing fails entirely, the planner shows an error and nothing further can be planned |
 | HeiGIT geocoding | Suggestions while typing a place. Two calls a search, with repeats cached for 10 minutes | Search shows an error |
 | Nominatim (OpenStreetMap) | The assistant’s place lookups and naming the current location, at most one request a second. Its public server forbids autocomplete, so never use it for suggestions | The assistant says place search is unavailable. Reverse geocoding falls back to a generic label, so map pins and current-location coordinates remain usable |
 | TomTom | Traffic delay and the traffic overlay | Times and fares use no traffic data, and the screens say so. Always the case in Bangladesh, where TomTom has no traffic data |

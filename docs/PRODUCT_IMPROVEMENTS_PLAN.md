@@ -11,8 +11,9 @@ Covers the five requests below. A sixth, exports, was dropped on 2026-11-29
 | D | Better loading, empty and error states | 1 |
 | E | Mobile-first polish and accessibility | 5, plus a checklist for every step |
 
-Written 2026-11-29 against `main` at `98e7102`. **Status: steps 1,
-2a and 2b are built and tested. The other steps haven't been started.**
+Written 2026-11-29 against `main` at `98e7102`. **Status: steps 1
+and 2 (2a, 2b and 2c) are built and tested. The other steps haven't been
+started.**
 
 ## Summary
 
@@ -338,6 +339,65 @@ selected ride, and an empty result. A browser check confirms that changing
 filters makes no `/api/fares` request.
 
 ### 2c. Route comparison and avoiding tolls
+
+**Status (2026-11-29): built and tested.** `pnpm test` (315 tests, 21 of them
+new), lint, typecheck and the build pass. All 43 new checks pass in headless
+Chromium on the final code, using real searches in all three countries. So do
+10 more for slow searches. The checks from step 1 (81), 2a (34) and 2b (47)
+passed just before the retry below was extended to every search.
+
+The sorting check failed once during testing, although the order it printed
+was correct. The likely cause is that it compared each row's full text, which
+changes when the selected route's traffic label loads. This wasn't reproduced,
+so it isn't confirmed. The check now compares each route's number, distance and
+time, and it has passed every time since.
+
+**Not in the original plan, but needed:**
+
+- **Long detours:** when tolls can't reasonably be avoided, the service returns
+  a very long route instead of an error. Staten Island to Brooklyn goes from
+  10.8 km to **527 km**, through Albany. The planner now warns when a route
+  that avoids tolls is at least 3 times the straight-line distance and at
+  least 10 km longer. This needs no extra request. Stops count towards the
+  straight-line distance.
+- **Slow alternatives:** for that trip, one route took 2.8 seconds, but
+  alternatives hadn't arrived after 60. People would have seen "Routing
+  service is temporarily unavailable" instead of the warning. See the retry
+  below.
+- **Plan again:** these cards search as soon as they're used, so they keep the
+  most recent choice. Otherwise, they could switch someone back to toll roads.
+- **One route:** the page now says "Only one route is shown for this trip",
+  because some searches only ask for one.
+
+**Toll data:**
+
+- The service found no tolls on a Grand Island trip that may use toll bridges.
+  The app says "No tolls found", never "No tolls", and notes that the data may
+  be incomplete and leaves out congestion and clean-air charges.
+- A toll share is saved only if it covers the whole route. A toll route and a
+  similar toll-free route are both kept.
+- "We couldn't find a route without tolls" and missing toll data were
+  simulated. Neither came up in the real searches.
+
+**Retry for slow searches (approved 2026-11-29 for every search):** long trips
+could already time out without toll options. A 76 km New Jersey search took
+14–17 seconds with alternatives, but the app stopped at 12. One route took 0.9
+seconds. Other searches of 57–64 km took 2–9 seconds.
+
+- Every search that asks for alternatives now waits 10 seconds for them
+  (it was 12). If time runs out, even partway through the reply, it asks again
+  for one route and keeps the same toll options.
+- The second request counts towards the daily limit, and isn't sent if that
+  limit has been reached. Other errors don't trigger it, and neither do
+  searches that already ask for one route.
+- The 76 km trip now takes 11.4 seconds instead of failing. Shorter trips in
+  Bangladesh and the UK still showed alternatives in under 5 seconds.
+- **Trade-off:** a search whose alternatives take 10–12 seconds used to show
+  them, but now shows one route. If the second request is slow too, the error
+  can take up to about 22 seconds, instead of 12.
+
+**Not tested:** real phones, a screen reader, or avoiding ferries. The fares
+page says when a route has tolls, but doesn't repeat the detour warning.
 
 - **Compare routes:** when there is more than one, sort by **Suggested**,
   **Fastest** or **Shortest**. Show each route's difference from the suggested

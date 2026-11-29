@@ -13,6 +13,7 @@ const trip = {
   destination: place("Office", 23.7806, 90.407),
   stops: [{ ...place("School", 23.76, 90.39), dwellMinutes: 10 }],
   passengerCount: 2,
+  avoidTolls: false,
   departureMode: "now",
   timeZone: "Asia/Dhaka",
   distanceMeters: 5000,
@@ -67,6 +68,7 @@ test("saving a trip stores a bookmark and calls no provider", async () => {
     const saved = await savedTrips.createSavedTrip({ userId: "user", name: "Commute", trip, country: "BD" });
 
     assert.deepEqual(Object.keys(calls.created[0]).sort(), [
+      "avoidTolls",
       "country",
       "destination",
       "name",
@@ -116,7 +118,10 @@ test("a trip saved while alerts existed still lists, without its alert fields", 
     assert.equal(listed.country, "BD");
     assert.equal(listed.timeZone, "Asia/Dhaka");
     assert.equal(listed.stops[0].dwellMinutes, 5);
+    // Nor does it have a toll choice, so it doesn't avoid them.
+    assert.equal(listed.avoidTolls, false);
     assert.deepEqual(Object.keys(listed).sort(), [
+      "avoidTolls",
       "country",
       "createdAt",
       "destination",
