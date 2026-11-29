@@ -470,7 +470,7 @@ function endpoint({ signedIn = true, chat, profile = null, store = assistantStor
     "@/lib/assistant/ollama": { ...ollama(), ...(chat ? { ollamaChat: chat } : {}) },
     "@/lib/mongodb": async () => {},
     "@/models/UserProfile": { findOne: () => ({ select: () => ({ lean: async () => profile }) }) },
-    "@/app/api/trip-input/autocomplete/route": { GET: async (req) => { handlers.search.push(req); return json({ success: true, data: [{ label: "Gulshan, Dhaka", lat: 23.79, lng: 90.41, importance: 0.6 }] }); } },
+    "@/app/api/trip-input/place-search/route": { GET: async (req) => { handlers.search.push(req); return json({ success: true, data: [{ label: "Gulshan, Dhaka", lat: 23.79, lng: 90.41, importance: 0.6 }] }); } },
     "@/app/api/trip-input/routes/route": { POST: async (req) => { handlers.routes.push(req); return json({ success: true, data: { routes: ROUTES, tripHistoryId: "trip-1" } }); } },
     "@/app/api/fares/route": { POST: async (req) => { handlers.fares.push(req); return json(FARES); } },
     ...budget(),

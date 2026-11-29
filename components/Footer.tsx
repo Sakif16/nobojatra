@@ -22,6 +22,8 @@ const productLinks = [
   { href: "/profile", label: "Profile" },
 ];
 
+const creditLinkClassName = "underline underline-offset-2 transition-colors hover:text-foreground";
+
 export default function Footer() {
   return (
     <footer className="mt-auto border-t border-border bg-card/40">
@@ -37,6 +39,15 @@ export default function Footer() {
           <p>© {new Date().getFullYear()} {COMPANY.legalName}. {COMPANY.licence}</p>
           <p>Fares and travel times are estimates, not quotes.</p>
         </div>
+        {/* Required by HeiGIT's terms for routes and place suggestions. The
+            padding keeps it clear of the chat button. */}
+        <p className="mt-2 pr-16 text-xs text-muted-foreground">
+          Routes and place search: ©{" "}
+          <a href="https://openrouteservice.org/" target="_blank" rel="noreferrer" className={creditLinkClassName}>openrouteservice</a>
+          {" "}by HeiGIT | Data from{" "}
+          <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" className={creditLinkClassName}>OpenStreetMap</a>
+          , OpenAddresses, GeoNames and Who’s On First
+        </p>
       </div>
     </footer>
   );

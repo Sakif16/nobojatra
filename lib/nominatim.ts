@@ -1,7 +1,6 @@
 import "server-only";
 
 import { budgetReachedMessage, ProviderBudgetError, spendProviderBudget } from "@/lib/provider-budget";
-import { createRateLimiter } from "@/lib/rate-limit";
 
 const DEFAULT_NOMINATIM_BASE_URL = "https://nominatim.openstreetmap.org";
 
@@ -13,10 +12,24 @@ const DEFAULT_NOMINATIM_USER_AGENT =
 
 const NOMINATIM_TIMEOUT_MS = 5_000;
 
-// Nominatim's usage policy allows roughly one request a second from the whole
-// server, and going over it gets the server's address blocked. This ceiling is
-// shared by every route that calls it, whoever the callers are.
-const checkServerRateLimit = createRateLimiter({ windowMs: 60_000, max: 60 });
+// Nominatim's usage policy allows at most one request a second from the whole
+// server, and going over it gets the server's address blocked. Requests take
+// turns, whichever route or user they come from; the extra 100 ms allows for
+// timers firing unevenly. A request that would wait too long is refused.
+const REQUEST_SPACING_MS = 1_100;
+const MAX_WAIT_MS = 8_000;
+let nextTurnAt = 0;
+
+/** How long to wait for this request's turn, or null if the queue is too long. */
+function takeTurn() {
+  const now = Date.now();
+  const wait = Math.max(0, nextTurnAt - now);
+
+  if (wait > MAX_WAIT_MS) return null;
+
+  nextTurnAt = now + wait + REQUEST_SPACING_MS;
+  return wait;
+}
 
 export function getNominatimConfig() {
   return {
@@ -46,19 +59,19 @@ export class NominatimError extends Error {
 }
 
 /**
- * The one way this app calls Nominatim: under the server-wide ceiling, inside
+ * The one way this app calls Nominatim: one request a second, inside
  * the daily budget, with a timeout, and with upstream error text kept in the
  * server log rather than sent to the browser.
  */
 export async function fetchNominatimJson<T>(url: URL, feature: string): Promise<T> {
-  const ceiling = checkServerRateLimit("nominatim");
+  const wait = takeTurn();
 
-  if (!ceiling.allowed) {
+  if (wait === null) {
     throw new NominatimError(
-      "Server-wide Nominatim ceiling reached.",
+      "Too many Nominatim requests are waiting.",
       429,
       "Place lookups are busy right now. Please wait a moment and try again.",
-      ceiling.retryAfter,
+      Math.ceil(MAX_WAIT_MS / 1000),
     );
   }
 
@@ -70,6 +83,8 @@ export async function fetchNominatimJson<T>(url: URL, feature: string): Promise<
     }
     throw error;
   }
+
+  if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
 
   let response: Response;
 
