@@ -535,7 +535,8 @@ remove the borders and keep the selected orange outline.
 
 ## Part E: Leftovers from the shared-parts rollout
 
-**Status (2026-11-16): all done except the scheduled-trips item; not yet
+**Status (2026-11-29): all done. The scheduled-trips fix was checked in
+headless Chromium on 2026-11-29. As of 2026-11-16, the rest was not yet
 checked in the app.**
 
 - **Saved trips:** `EmptyState`, `SkeletonRows`, and `fieldClassName()` for
@@ -586,7 +587,7 @@ small change.
 - [x] **Trip summary:** "No vehicle chosen yet: go back to the fare results"
   ([TripSummary.tsx:270](components/TripSummary.tsx#L270)) has no link back
   to fares.
-- [ ] **Scheduled trips:** for a trip with no route, "Plan again"
+- [x] **Scheduled trips:** for a trip with no route, "Plan again"
   ([ScheduledTripsList.tsx:66](components/ScheduledTripsList.tsx#L66)) opens
   an empty planner, losing the trip. Link to the planner with the trip filled
   in.

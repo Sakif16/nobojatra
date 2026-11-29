@@ -63,8 +63,9 @@ function getPrimaryAction(trip: ScheduledTripListItem) {
     };
   }
 
+  // No route to go back to, so the planner opens with the trip filled in.
   return {
-    href: "/",
+    href: `/?tripHistoryId=${trip.id}`,
     label: "Plan again",
   };
 }
