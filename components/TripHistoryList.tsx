@@ -2,12 +2,15 @@
 
 import { ArrowRight, CalendarClock, ChevronDown, ChevronRight, MapPin, X } from 'lucide-react'
 import Link from 'next/link'
+import { useSearchParams } from 'next/navigation'
 import { useMemo, useState } from 'react'
 import { COUNTRY_CONFIG, formatAmount, formatFare, type CountryCode } from '@/lib/country-config'
 import type { RecentTrip, TripHistoryActivityData } from '@/lib/trip-history'
+import { readHistoryLocation, writeHistoryLocation, type HistoryLocation, type HistoryView } from '@/lib/history-view'
 import { requestJson } from '@/lib/request-error'
 import { formatTripDateTime } from '@/lib/trip-time'
 import { useLoad } from '@/lib/use-load'
+import MonthlySummary from '@/components/activity/MonthlySummary'
 import { buttonVariants } from '@/components/ui/button'
 import PageHeader from '@/components/ui/page-header'
 import PageContainer from '@/components/ui/page-container'
@@ -38,6 +41,8 @@ interface HistoryTrip {
   distanceKm: number | null
   durationMin: number | null
   timeZone: string
+  /** When the trip is. Null if the record has no date. */
+  tripDate: string | null
   selectedAt: string | null
   createdAt: string
 }
@@ -74,8 +79,11 @@ type Props = {
 // chosen for; a route search is every time routes were looked up, whether or
 // not anything came of it. They are separate tabs so a search is never read as
 // a plan, let alone as a journey taken.
-const SAVED_PLANS_TAB = 'saved-plans'
-const SEARCHES_TAB = 'searches'
+const VIEWS: Array<{ value: HistoryView; label: string }> = [
+  { value: 'plans', label: 'Saved plans' },
+  { value: 'searches', label: 'Route searches' },
+  { value: 'monthly', label: 'Monthly summary' },
+]
 const LAST_SEVEN_DAYS_VIEW = 'last-7-days'
 
 const ICONS: Record<string, string> = {
@@ -136,11 +144,12 @@ export default function TripHistoryList({ activityData }: Props) {
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
   const [vehicleKey, setVehicleKey] = useState('')
-  const [tab, setTab] = useState(SAVED_PLANS_TAB)
+  // In the address, so a month can be linked to and a refresh keeps it.
+  const searchParams = useSearchParams()
+  const { view, month } = readHistoryLocation(searchParams)
   const [searchPeriod, setSearchPeriod] = useState(LAST_SEVEN_DAYS_VIEW)
 
   const hasFilters = Boolean(from || to || vehicleKey)
-  const showingConfirmedTrips = tab === SAVED_PLANS_TAB
 
   const params = new URLSearchParams()
   if (from) params.set('from', from)
@@ -201,6 +210,19 @@ export default function TripHistoryList({ activityData }: Props) {
     ? activityData.lastSevenDaysTruncated
     : activityData.monthlyTruncated
 
+  // Replaces the address rather than adding to the history, so Back leaves
+  // the page.
+  function showView(location: HistoryLocation) {
+    const search = writeHistoryLocation(location)
+    window.history.replaceState(null, '', search ? `${window.location.pathname}?${search}` : window.location.pathname)
+  }
+
+  const subtitle = {
+    plans: plansSubtitle,
+    searches: `${selectedActivityTrips.length} route search${selectedActivityTrips.length === 1 ? '' : 'es'} in ${selectedActivityLabel}`,
+    monthly: 'Your saved plans, added up month by month.',
+  }[view]
+
   function clearFilters() {
     setFrom('')
     setTo('')
@@ -210,24 +232,23 @@ export default function TripHistoryList({ activityData }: Props) {
   return (
     <PageContainer>
         <div className="mb-6">
-          <PageHeader title="Trip history" back={{ href: '/', label: 'Back to planner' }} subtitle={showingConfirmedTrips ? plansSubtitle : `${selectedActivityTrips.length} route search${selectedActivityTrips.length === 1 ? '' : 'es'} in ${selectedActivityLabel}`} />
+          <PageHeader title="Trip history" back={{ href: '/', label: 'Back to planner' }} subtitle={subtitle} />
         </div>
 
         {/* Two views of the same history, switched like every other filter in
             the app. Pressed buttons rather than tabs: the tab role promised
             arrow-key movement and linked panels that were never there. */}
         <div role="group" aria-label="Show" className="mb-6 flex flex-wrap gap-2">
-          {[
-            { value: SAVED_PLANS_TAB, label: 'Saved plans' },
-            { value: SEARCHES_TAB, label: 'Route searches' },
-          ].map((option) => (
-            <Chip key={option.value} selected={tab === option.value} buttonProps={{ onClick: () => setTab(option.value) }}>
+          {VIEWS.map((option) => (
+            <Chip key={option.value} selected={view === option.value} buttonProps={{ onClick: () => showView({ view: option.value, month: null }) }}>
               {option.label}
             </Chip>
           ))}
         </div>
 
-        {!showingConfirmedTrips ? (
+        {view === 'monthly' ? (
+          <MonthlySummary month={month} onMonthChange={(next) => showView({ view: 'monthly', month: next })} />
+        ) : view === 'searches' ? (
           <>
             <p className="mb-4 text-sm text-muted-foreground">
               Every time you looked up routes, whether or not you went on to save a plan. A
@@ -278,6 +299,9 @@ export default function TripHistoryList({ activityData }: Props) {
           <>
         {/* Filters */}
         <Panel className="mb-6 flex flex-wrap items-end gap-3">
+          <p className="w-full text-xs text-muted-foreground">
+            Dates are when each trip leaves, or when you planned it if it was to leave straight away.
+          </p>
           <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
             From
             <input
@@ -327,7 +351,7 @@ export default function TripHistoryList({ activityData }: Props) {
         <div ref={regionRef} tabIndex={-1} className="outline-none">
         {plansTruncated !== null && (
           <p className="mb-6 rounded-xl border border-border bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
-            Showing your latest {plansTruncated} saved plans. The figures below cover these
+            Showing your latest {trips.length} saved plans. The figures below cover these
             only; use the filters to reach older ones.
           </p>
         )}
@@ -388,7 +412,7 @@ export default function TripHistoryList({ activityData }: Props) {
               return <li key={trip.id}>
                 <ListRow href={`/trip-summary?tripHistoryId=${trip.id}&source=history`}
                   leading={ICONS[key] ?? '🚘'} title={<RouteLine from={trip.originLabel} to={trip.destinationLabel} />}
-                  meta={<>{formatTripDateTime(trip.selectedAt ?? trip.createdAt, trip.timeZone, { weekday: false })}{trip.vehicleDisplayName && ` · ${trip.vehicleDisplayName}`}{trip.distanceKm != null && ` · ${trip.distanceKm} km`}{trip.durationMin != null && ` · ${trip.durationMin} min`}</>}
+                  meta={<>{trip.tripDate ? formatTripDateTime(trip.tripDate, trip.timeZone, { weekday: false }) : 'Date not recorded'}{trip.vehicleDisplayName && ` · ${trip.vehicleDisplayName}`}{trip.distanceKm != null && ` · ${trip.distanceKm} km`}{trip.durationMin != null && ` · ${trip.durationMin} min`}{trip.selectedAt && <span className="block">Saved on {formatTripDateTime(trip.selectedAt, trip.timeZone, { weekday: false })}</span>}</>}
                   trailing={<span className="flex items-center gap-2"><span className="text-sm font-semibold tabular-nums text-foreground">{trip.fareLow != null && trip.fareHigh != null ? formatFare(trip.fareLow, trip.fareHigh, trip.country) : '—'}</span><ChevronRight className="size-4 text-muted-foreground" aria-hidden /></span>} />
               </li>
             })}

@@ -11,7 +11,9 @@ import type { FareSource } from "@/lib/fare-source";
 import dbConnect from "@/lib/mongodb";
 import type { RouteResult } from "@/lib/routing";
 import type { TripLocation, ValidatedTripInput } from "@/lib/trip-input";
-import { formatTripMonth, getLocalDateKey, getLocalMonthKey } from "@/lib/trip-time";
+import { formatTripMonth, getLocalMonthKey } from "@/lib/trip-time";
+import { findSavedPlans } from "@/lib/saved-plans";
+import { getTripDate } from "@/lib/trip-date";
 import TripHistory from "@/models/TripHistory";
 import { Types } from "mongoose";
 
@@ -22,6 +24,8 @@ import { Types } from "mongoose";
  */
 export const HISTORY_LIMITS = {
   savedPlans: 100,
+  /** Saved plans read to find those, since their dates are checked after. */
+  savedPlansRead: 1_000,
   recentSearches: 50,
   monthlySearches: 200,
   /** How many calendar months of searches are grouped, counting this one. */
@@ -34,10 +38,6 @@ export const HISTORY_LIMITS = {
 /** What a search row shows: places, party, distance and when. No geometry. */
 const SEARCH_ROW_FIELDS =
   "origin destination stops passengerCount distanceKm durationMin departureMode scheduledAt country timeZone createdAt";
-
-/** What a saved-plan row shows. */
-const SAVED_PLAN_ROW_FIELDS =
-  "origin destination selectedVehicle distanceKm durationMin country timeZone selectedAt createdAt";
 
 function serializeLocation(location: TripLocation) {
   return {
@@ -775,6 +775,9 @@ export type TripHistoryListItem = {
   durationMin: number | null;
   /** The IANA zone at the origin, which the times below are shown in. */
   timeZone: string;
+  /** When the trip is: see lib/trip-date. Null if the record has no date. */
+  tripDate: string | null;
+  /** When the plan was saved, which can be a different day. */
   selectedAt: string | null;
   createdAt: string;
 };
@@ -812,69 +815,38 @@ export type TripHistoryPage = {
   };
 };
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
 /** A history filter's "YYYY-MM-DD" value, or null if it is anything else. */
 function parseFilterDay(value: string | undefined) {
-  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
-
-  const utcMidnightMs = Date.parse(`${value}T00:00:00.000Z`);
-
-  return Number.isNaN(utcMidnightMs) ? null : { day: value, utcMidnightMs };
+  return value && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00.000Z`))
+    ? value
+    : null;
 }
 
 /**
  * The saved plans list — only trips where a vehicle was chosen (a search that
- * went no further is listed with the searches instead), newest first, with an
- * optional date-range and/or vehicle filter.
+ * went no further is listed with the searches instead), latest trip first,
+ * with an optional date-range and/or vehicle filter. Dates are trip dates: see
+ * lib/trip-date.
  *
  * Bounded: it lists the latest HISTORY_LIMITS.savedPlans that match and
- * reports whether there were more. The summary is computed over what is
- * listed, so the totals and the rows always describe the same plans.
+ * reports whether there were more. Plans are matched before that limit is
+ * applied, so ones outside the dates can't take the place of ones inside.
+ * The summary is computed over what is listed, so the totals and the rows
+ * always describe the same plans.
  */
 export async function getTripHistoryPage(
   userId: string,
   filters: TripHistoryFilters = {},
 ): Promise<TripHistoryPage> {
-  await dbConnect();
-
-  const query: Record<string, unknown> = {
-    userId,
-    selectedVehicle: { $ne: null },
-  };
-
-  // "10 September" means 10 September at the trip's origin, so the exact test
-  // is per trip and runs below. The query only narrows the scan: a day either
-  // side covers every zone's offset from UTC.
-  const from = parseFilterDay(filters.from);
-  const to = parseFilterDay(filters.to);
-  const createdAtRange: Record<string, Date> = {};
-  if (from) createdAtRange.$gte = new Date(from.utcMidnightMs - DAY_MS);
-  if (to) createdAtRange.$lt = new Date(to.utcMidnightMs + 2 * DAY_MS);
-  if (Object.keys(createdAtRange).length > 0) {
-    query.createdAt = createdAtRange;
-  }
-
-  if (filters.provider) query["selectedVehicle.provider"] = filters.provider;
-  if (filters.vehicleType) query["selectedVehicle.vehicleType"] = filters.vehicleType;
-
-  const storedRecords = await TripHistory.find(query)
-    .select(SAVED_PLAN_ROW_FIELDS)
-    .sort({ createdAt: -1 })
-    .limit(HISTORY_LIMITS.savedPlans + 1)
-    .lean();
-  const truncated = storedRecords.length > HISTORY_LIMITS.savedPlans;
-
-  const records = storedRecords.slice(0, HISTORY_LIMITS.savedPlans).filter((record) => {
-    if (!from && !to) return true;
-
-    const day = getLocalDateKey(
-      new Date(record.createdAt ?? Date.now()),
-      getTripTimeZone(record.timeZone, record.country),
-    );
-
-    return (!from || day >= from.day) && (!to || day <= to.day);
+  const { plans, limitReached } = await findSavedPlans(userId, {
+    from: parseFilterDay(filters.from),
+    to: parseFilterDay(filters.to),
+    provider: filters.provider,
+    vehicleType: filters.vehicleType,
+    limit: HISTORY_LIMITS.savedPlansRead,
   });
+  const truncated = limitReached || plans.length > HISTORY_LIMITS.savedPlans;
+  const records = plans.slice(0, HISTORY_LIMITS.savedPlans);
 
   const trips: TripHistoryListItem[] = records.map((record) => {
     const fareLow = record.selectedVehicle?.estimatedFareLow ?? null;
@@ -896,6 +868,7 @@ export async function getTripHistoryPage(
       distanceKm: record.distanceKm ?? null,
       durationMin: record.durationMin ?? null,
       timeZone: getTripTimeZone(record.timeZone, record.country),
+      tripDate: getTripDate(record)?.toISOString() ?? null,
       selectedAt: record.selectedAt ? new Date(record.selectedAt).toISOString() : null,
       createdAt: new Date(record.createdAt ?? Date.now()).toISOString(),
     };

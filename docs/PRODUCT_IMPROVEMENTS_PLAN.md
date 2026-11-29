@@ -11,8 +11,8 @@ Covers the five requests below. A sixth, exports, was dropped on 2026-11-29
 | D | Better loading, empty and error states | 1 |
 | E | Mobile-first polish and accessibility | 5, plus a checklist for every step |
 
-Written 2026-11-29 against `main` at `98e7102`. **Status: steps 1
-and 2 (2a, 2b and 2c) are built and tested. The other steps haven't been
+Written 2026-11-29 against `main` at `98e7102`. **Status: steps 1,
+2 (2a, 2b and 2c) and 3 are built and tested. The other steps haven't been
 started.**
 
 ## Summary
@@ -432,6 +432,44 @@ toll trip, a toll-free trip, a trip with a stop, and a trip over 100 km.
 
 ## Step 3: Monthly summary (request B)
 
+**Status (2026-11-29): built and tested.** `pnpm test` (342 tests, 27 of them
+new), lint, typecheck and the build pass. All 69 new checks pass in headless
+Chromium, using 17 plans and one search added under a throwaway account. Step
+1's 81 checks, which cover this page, also pass. The checks for 2a, 2b and 2c
+weren't rerun, because this step doesn't change the planner or fares pages.
+
+**Different from the original plan:**
+
+- **Finding plans by date:** the plan relied on trips being scheduled at most 5
+  days ahead, but the limit was **7 days** until 2026-10-11. Today's records
+  are all within 5 days (the longest gap is 14 hours), but a fixed limit could
+  miss trips if it changes again. The query now finds a plan if either its
+  search date or its departure is in the period, with a day's margin either
+  side, and then checks the exact day.
+- **One shared query:** the list and the summary both use `findSavedPlans` in
+  `lib/saved-plans.ts`, so they can't disagree about which plans are included.
+  The list also reads up to 1,000 plans before checking dates, and then shows
+  up to 100.
+- **No new index:** the database used the existing `{ userId, createdAt }`
+  index and read only the test account's 18 records. This wasn't measured on an
+  account with hundreds of plans.
+
+**Worth knowing:**
+
+- A trip leaving next month is in the saved plans list now, but isn't in the
+  summary until that month starts. Only this month and the previous 5 can be
+  viewed.
+- In the list, a trip leaving straight away usually shows two similar times:
+  its date, and when it was saved.
+- The 1,000-plan limit covers the whole period (about 7 months), not one month.
+- If the endpoint fails unexpectedly, its 500 response comes from the shared
+  error handler, which doesn't set `Cache-Control`.
+
+**Not tested:** other browsers, real phones, and a real screen reader. Names
+and roles were checked in the browser's accessibility tree. More than 1,000
+plans was tested with a fake database and a simulated page response, not with
+that many real records.
+
 Add **Monthly summary** next to Saved plans and Route searches on the history
 page. Use the heading "Your planned trips" and say **"Based on saved plans and
 estimated fares, not trips taken or money spent"** (D2).
@@ -443,11 +481,11 @@ the plan was searched for**, in the trip's time zone. Use it for saved-plan
 filters, sorting and dates, and for summaries, so they agree. Keep
 "saved on" as a separate detail. Route searches keep using their search date.
 
-Departures can be up to 5 days after the search. Queries should therefore start
-at least `SCHEDULE_WINDOW_DAYS + 1` days before the requested period, plus the
-existing one-day time zone margin, and then check the exact date. **Filter
-before applying the row limit.** Today's code applies the limit first, so just
-changing the date rule could leave out matching plans.
+A trip can leave days after its search, and the limit on how many has changed.
+Queries therefore match on either the search date or the scheduled departure,
+with a one-day time zone margin, and then check the exact date. **Filter before
+applying the list's 100-row limit.** The old code applied the limit first, so
+just changing the date rule could have left out matching plans.
 
 ### What it shows
 
