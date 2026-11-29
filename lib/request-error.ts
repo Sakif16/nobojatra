@@ -140,28 +140,18 @@ export function getErrorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
 }
 
-/**
- * Asks one of the app's endpoints for JSON. Anything but a success throws a
- * RequestError, except a request the caller cancelled, which throws the
- * browser's AbortError so it can be told apart and ignored.
- */
-export async function requestJson<T>(
-  url: string,
-  { fallback, ...init }: RequestInit & { fallback: string },
-): Promise<T> {
-  let response: Response;
-
+async function sendRequest(url: string, init: RequestInit, fallback: string) {
   try {
-    response = await fetch(url, init);
+    return await fetch(url, init);
   } catch (error) {
     if (isAbort(error)) throw error;
     throw new RequestError(toRequestFailure(error, fallback));
   }
+}
 
-  let payload: unknown;
-
+async function readPayload(response: Response, fallback: string): Promise<unknown> {
   try {
-    payload = await readJson<unknown>(response);
+    return await readJson<unknown>(response);
   } catch (error) {
     if (isAbort(error)) throw error;
     // Not JSON, so not from the app. Its status still says what happened,
@@ -174,10 +164,38 @@ export async function requestJson<T>(
     }
     throw new RequestError(describeResponse(response, null, fallback));
   }
+}
+
+/**
+ * Asks one of the app's endpoints for JSON. Anything but a success throws a
+ * RequestError, except a request the caller cancelled, which throws the
+ * browser's AbortError so it can be told apart and ignored.
+ */
+export async function requestJson<T>(
+  url: string,
+  { fallback, ...init }: RequestInit & { fallback: string },
+): Promise<T> {
+  const response = await sendRequest(url, init, fallback);
+  const payload = await readPayload(response, fallback);
 
   if (!response.ok || (payload as { success?: unknown } | null)?.success !== true) {
     throw new RequestError(describeResponse(response, payload, fallback));
   }
 
   return payload as T;
+}
+
+/**
+ * Checks that one of the app's endpoints has a file of this type, before the
+ * browser is told to download it. A download that fails says nothing to the
+ * page, so without this an error would look like success. Failures are thrown
+ * as they are by requestJson.
+ */
+export async function checkFile(url: string, { type, fallback }: { type: string; fallback: string }) {
+  const response = await sendRequest(url, {}, fallback);
+
+  if (response.ok && response.headers.get("content-type")?.startsWith(type)) return;
+
+  const payload = await readPayload(response, fallback);
+  throw new RequestError(describeResponse(response, payload, fallback));
 }

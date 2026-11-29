@@ -78,7 +78,7 @@ function getWallTime(instant: Date, timeZone: string): WallTime {
 }
 
 /** How far a zone's clock is ahead of UTC at an instant. */
-function getOffsetMs(instant: Date, timeZone: string) {
+export function getOffsetMs(instant: Date, timeZone: string) {
   const wall = getWallTime(instant, timeZone);
   const wallAsUtc = Date.UTC(
     wall.year,

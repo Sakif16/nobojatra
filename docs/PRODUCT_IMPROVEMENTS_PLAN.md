@@ -12,7 +12,8 @@ Covers the five requests below. A sixth, exports, was dropped on 2026-11-29
 | E | Mobile-first polish and accessibility | 5, plus a checklist for every step |
 
 Written 2026-11-29 against `main` at `98e7102`. **Status: steps 1,
-2 (2a, 2b and 2c) and 3 are built and tested. The other steps haven't been
+2 (2a, 2b and 2c) and 3 are built and tested. 4a is built, but importing its
+files into calendar apps hasn't been tested. The other steps haven't been
 started.**
 
 ## Summary
@@ -541,6 +542,45 @@ time, and **can't be sent twice as in-app notifications**. Polling never calls
 an outside provider. The app never promises delivery it can't provide.
 
 ### 4a. Add to calendar
+
+**Status (2026-11-29): built. Importing into Google Calendar and Apple Calendar
+hasn't been tested, so this isn't done yet.** `pnpm test` (361 tests, 19 of
+them new), lint, typecheck and the build pass. All 49 new checks pass in
+headless Chromium, which downloaded real files and checked their contents. Step
+1's 81 checks, which cover Saved trips, also pass.
+
+**How it works:**
+
+- **Scheduled trips** are written as exact UTC times. **Weekly trips** use local
+  time, with the zone's clock changes included in the file.
+- **Clock changes are checked, not assumed.** Each rule (US, UK or no changes)
+  is used only if it matches the server's own time zone data for this year and
+  the next 10. If none matches, the app refuses to make a weekly file. Tests
+  compare all 31 supported zones with the real clocks until the end of 2036.
+- **Links to the app** use `BETTER_AUTH_URL`, never the request's `Host` header.
+  If it isn't set, the file has no link.
+- **Failures are shown on the page.** The page checks the file before
+  downloading it, because a browser doesn't tell a page when a download fails.
+  This means two requests for each file.
+
+**Worth knowing:**
+
+- Each saved trip has one event ID. Adding it again with different days or a
+  different time may replace the first event or add a second one, depending on
+  the calendar app. The page says so.
+- Weekly events have no end date. People delete them in their calendar.
+- Calendar apps decide what to do when a weekly time is skipped by a clock
+  change, such as 01:30 in the UK on the last Sunday in March.
+- A trip leaving in less than 30 minutes can still be added, but its alert time
+  has already passed.
+- Signing in from a calendar link doesn't return to that trip, because the
+  app's sign-in doesn't remember the page someone was trying to open.
+
+**Not tested:** importing into any calendar app, real phones (including the app
+added to a home screen), other browsers, and a real screen reader. The files
+also haven't been checked with a separate calendar parser. The tests use their
+own reader, which shares no code with the code that writes the files but was
+written alongside it.
 
 This comes first because **it works when NoboJatra is asleep or closed**, with
 no scheduler or email. The person's calendar app handles the reminder.
