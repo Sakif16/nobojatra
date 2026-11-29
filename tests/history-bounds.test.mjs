@@ -73,8 +73,9 @@ test("the saved plans list is capped, says so, and loads no route geometry", asy
   assert.equal(page.summary.tripCount, 100);
   assert.equal(page.summary.totalCost, 100 * 110);
 
-  // One row past the limit, to learn whether there were more.
-  assert.equal(queries[0].limit, 101);
+  // Plans are read before their dates are checked, so the list can't be cut
+  // short by ones that don't match. One more says whether there were others.
+  assert.equal(queries[0].limit, 1001);
   assert.doesNotMatch(queries[0].select, /routeOptions|selectedRoute|coords/);
 
   const small = await setup(plans.slice(0, 7)).history.getTripHistoryPage("user");
