@@ -11,8 +11,8 @@ Covers the five requests below. A sixth, exports, was dropped on 2026-11-29
 | D | Better loading, empty and error states | 1 |
 | E | Mobile-first polish and accessibility | 5, plus a checklist for every step |
 
-Written 2026-11-29 against `main` at `98e7102`. **Status: step 1
-is built and tested. The other steps haven't been started.**
+Written 2026-11-29 against `main` at `98e7102`. **Status: steps 1
+and 2a are built and tested. The other steps haven't been started.**
 
 ## Summary
 
@@ -207,6 +207,32 @@ throwaway accounts that were deleted afterwards.
 
 ### 2a. Ranking rules
 
+**Status (2026-11-29): built and tested.** `pnpm test` (279 tests, 21 of them
+new), lint, typecheck and the build pass. All 34 checks pass in headless
+Chromium, using real fares in all three countries and simulated close calls.
+
+- **The 0.03 limit is kept.** Using the seeded rate cards, 546 combinations of
+  trip, traffic, group size and priority were compared. Close calls were 29%
+  of those in Bangladesh, 16% in the US and 0% in the UK. All 52 had
+  overlapping fare ranges or a comfort trade-off. A limit of 0.05 would make
+  51% of the US results close calls.
+- **Real example:** from Dhanmondi to Gulshan 1 with "Time" selected, Uber Moto
+  (৳111, score 0.700) and Uber Premier (৳317, 0.675) were a close call. Fares
+  can change, so this is only an example.
+- **Wording:** fare differences are compared with "the next-lowest fare", not
+  "the next ride", which could be mistaken for the next ride in the list.
+- **Words:** `lib/ranking-text.ts` writes every explanation from the values
+  used to rank the rides.
+- **Assistant:** it uses the same order and the same 3% rule. It shows close
+  calls, and is told not to call one of those rides the best.
+- **Missing fares:** a ride without a usable fare isn't ranked.
+- **Not tested live:** travel time affecting the ranking. Every live traffic
+  reading was "low", so all rides had the same time. Unit tests cover this. No
+  message was sent to the assistant's AI model.
+- **Traffic can come and go:** TomTom refused one US request as too busy (429)
+  just after answering another. The page then correctly said that time wasn't
+  compared, so the order can change between visits.
+
 Move the scoring maths from [route-scoring.ts](../lib/route-scoring.ts) to
 **`lib/ranking-core.ts`**, which has no server-only code. The fares page and
 assistant then use one set of rules. `route-scoring.ts` keeps its current
@@ -236,8 +262,8 @@ exports, so it still prepares times and risks on the server.
 5. **Keep risk small.** It needs a real weather or traffic reading and can
    lower a score by at most 0.10. Existing rules still block unsafe rides, and
    rides without enough seats, before scoring.
-6. **Explain the result using the numbers:** for example, "130 less than the
-   next ride. Comfort 2 out of 5." Show the weights actually used: "No live
+6. **Explain the result using the numbers:** for example, "130 less than
+   the next-lowest fare. Comfort 2 out of 5." Show the weights actually used: "No live
    traffic, so time isn't compared. Ranked 50% cost, 50% comfort."
 
 **Effect on the sample fares above.** With "Time" selected, no traffic and good

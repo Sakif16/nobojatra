@@ -13,6 +13,7 @@ import {
 } from "@/lib/assistant/places";
 import type { OllamaTool, ToolCall } from "@/lib/assistant/ollama";
 import { AssistantStopped } from "@/lib/assistant/ollama";
+import { findLowest, findMostComfortable } from "@/lib/ranking-core";
 import type {
   AssistantEvent,
   CurrentTrip,
@@ -209,7 +210,7 @@ type FareOption = {
   restrictionReason?: string | null;
   fare: { low: number; mid: number; high: number };
   fareSource?: string;
-  ranking?: { rank: number } | null;
+  ranking?: { rank: number; closeCall?: boolean } | null;
 };
 
 type FaresBody = {
@@ -235,15 +236,20 @@ export function buildRides(body: FaresBody, country: CountryCode, passengers: nu
   const results = Array.isArray(body.results) ? body.results : [];
   const available = results.filter((option) => option.eligible && !option.weatherBlocked);
   const unavailable = results.filter((option) => !option.eligible || option.weatherBlocked);
-  const cheapest = Math.min(...available.map((option) => option.fare.mid));
-  const comfiest = Math.max(...available.map((option) => option.comfortScore));
+  // The same rules as the fares page: a tiny difference isn't a win.
+  const costLeads = findLowest(available.map((option) => option.fare.mid));
+  const comfortLeads = findMostComfortable(available.map((option) => option.comfortScore));
   const ordered = orderRides(available, preference);
 
   const rides: RideSummary[] = ordered.slice(0, SHOWN_RIDES).map((option) => {
     const tags: string[] = [];
-    if (available.length > 1 && option.ranking?.rank === 1) tags.push("Best overall");
-    if (available.length > 1 && option.fare.mid === cheapest) tags.push("Cheapest");
-    if (available.length > 1 && option.comfortScore === comfiest && ordered.find((o) => o.comfortScore === comfiest) === option) tags.push("Most comfortable");
+    const index = available.indexOf(option);
+    if (available.length > 1 && option.ranking?.closeCall) tags.push("Close call for best overall");
+    else if (available.length > 1 && option.ranking?.rank === 1) tags.push("Best overall");
+    if (costLeads[index] === "clear") tags.push("Cheapest");
+    else if (costLeads[index] === "among") tags.push("Among the cheapest");
+    if (comfortLeads[index] === "clear") tags.push("Highest comfort rating");
+    else if (comfortLeads[index] === "among") tags.push("Joint-highest comfort rating");
 
     return {
       provider: option.provider,
