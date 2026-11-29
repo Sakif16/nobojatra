@@ -51,6 +51,14 @@ const RouteSnapshotSchema = new Schema(
       type: Number,
       required: true,
     },
+    // How much of the route is on toll roads, from 0 to 1. Absent when it
+    // isn't known, as on records from before it was stored. That isn't 0.
+    tollShare: {
+      type: Number,
+      min: 0,
+      max: 1,
+      default: undefined,
+    },
     coords: {
       type: [[Number]],
       default: [],
@@ -216,6 +224,12 @@ const TripHistorySchema = new Schema(
       min: 1,
       max: 8,
       default: 1,
+    },
+    // Whether the search avoided toll roads. Absent on older records, which
+    // didn't.
+    avoidTolls: {
+      type: Boolean,
+      default: false,
     },
     departureMode: {
       type: String,

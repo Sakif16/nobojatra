@@ -62,6 +62,7 @@ function serializeRoute(route: RouteResult) {
     durationMin: route.durationMin,
     coords: route.coords,
     legs: route.legs,
+    ...(route.tollShare === undefined ? {} : { tollShare: route.tollShare }),
   };
 }
 
@@ -394,6 +395,7 @@ export async function createTripHistoryRecord({
     destination: serializeLocation(trip.destination),
     stops: trip.stops.map(serializeLocation),
     passengerCount: trip.passengerCount,
+    avoidTolls: trip.avoidTolls,
     departureMode: trip.departureMode,
     scheduledAt: trip.scheduledAt ? new Date(trip.scheduledAt) : null,
     timeZone: trip.timeZone,
@@ -963,6 +965,8 @@ export type FrequentTripSuggestion = {
   origin: TripLocation;
   destination: TripLocation;
   passengerCount: number;
+  /** As on the most recent of these trips. Planning it again searches at once. */
+  avoidTolls: boolean;
   tripCount: number;
 };
 
@@ -1015,8 +1019,8 @@ export async function getFrequentTrips(
   const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
 
   const records = await TripHistory.find({ userId, createdAt: { $gte: cutoff } })
-    .select("origin destination passengerCount country createdAt")
-    .sort({ createdAt: -1 }) // newest first, so the first hit per group is the most recent passenger count
+    .select("origin destination passengerCount avoidTolls country createdAt")
+    .sort({ createdAt: -1 }) // newest first, so the first hit per group has the most recent choices
     // Suggestions come from recent habits, so the newest searches are enough.
     .limit(HISTORY_LIMITS.frequentTripSearches)
     .lean();
@@ -1025,6 +1029,7 @@ export async function getFrequentTrips(
     origin: TripLocation;
     destination: TripLocation;
     passengerCount: number;
+    avoidTolls: boolean;
     count: number;
   };
 
@@ -1050,6 +1055,7 @@ export async function getFrequentTrips(
         origin,
         destination,
         passengerCount: record.passengerCount ?? 1,
+        avoidTolls: record.avoidTolls === true,
         count: 1,
       });
     }
@@ -1063,6 +1069,7 @@ export async function getFrequentTrips(
       origin: group.origin,
       destination: group.destination,
       passengerCount: group.passengerCount,
+      avoidTolls: group.avoidTolls,
       tripCount: group.count,
     }));
 }

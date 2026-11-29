@@ -32,6 +32,7 @@ export type StoredRoute = {
   durationMin?: unknown;
   coords?: unknown;
   legs?: unknown;
+  tollShare?: unknown;
 };
 export type StoredTripHistory = {
   country?: unknown;

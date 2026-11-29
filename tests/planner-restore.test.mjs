@@ -66,6 +66,8 @@ test("a trip with no route still fills in the planner form", async () => {
       destination: document.destination,
       stops: document.stops,
       passengerCount: 2,
+      // Records from before the choice existed didn't avoid tolls.
+      avoidTolls: false,
       departureMode: "scheduled",
       scheduledLocal: "2026-10-02T10:00",
     },

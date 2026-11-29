@@ -39,6 +39,7 @@ function firstValidationError(errors: TripValidationErrors) {
     errors.passengerCount ??
     errors.departureMode ??
     errors.scheduledAt ??
+    errors.avoidTolls ??
     "Please check your trip details."
   );
 }

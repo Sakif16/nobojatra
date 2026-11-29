@@ -27,6 +27,7 @@ import {
   type FareView,
 } from '@/lib/fare-filters'
 import { rankShownFares, type FareRanking } from '@/lib/fare-ranking'
+import { hasTolls } from '@/lib/route-comparison'
 import { getFareSourceLabel } from '@/lib/fare-source'
 import {
   describeUnavailable,
@@ -111,6 +112,8 @@ interface FareTripSummary {
   dwellDurationMin?: number
   durationMin: number
   passengers: number
+  /** From 0 to 1. Absent when it isn't known. */
+  tollShare?: number
 }
 
 interface FareWeather {
@@ -482,6 +485,10 @@ export default function FareResults({ tripHistoryId, routeId }: {
               {COUNTRY_CONFIG[country].label} · fares in {COUNTRY_CONFIG[country].currency}
             </p>}
             <EstimateNotes className="mt-2" />
+            {trip && hasTolls(trip) && <p className="mt-2 flex items-start gap-1.5 text-xs text-foreground">
+              <AlertTriangle className="mt-px size-3.5 shrink-0 text-primary" aria-hidden />
+              <span>This route includes tolls. Fare estimates may not include them, and a driver may take another route.</span>
+            </p>}
             {!loading && trafficUnavailable && <p className="mt-2 flex items-start gap-1.5 text-xs text-muted-foreground">
               <TrafficCone className="mt-px size-3.5 shrink-0" aria-hidden />
               <span>{describeTrafficUnavailable(country, features)} Fares include no traffic adjustment.</span>

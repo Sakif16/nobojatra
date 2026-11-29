@@ -62,6 +62,7 @@ export default async function Home({
           destination: savedTrip.destination,
           stops: savedTrip.stops,
           passengerCount: savedTrip.passengerCount,
+          avoidTolls: savedTrip.avoidTolls,
           departureMode: "now",
           scheduledLocal: null,
         }

@@ -23,9 +23,9 @@ export type RestoredPlannerTrip = {
 type StoredPlace = { label: string; lat: number; lng: number; dwellMinutes?: number | null };
 type StoredPlannerTrip = {
   country?: unknown; timeZone?: unknown; origin?: StoredPlace; destination?: StoredPlace;
-  stops?: StoredPlace[]; passengerCount?: number; departureMode?: string; scheduledAt?: Date | null;
+  stops?: StoredPlace[]; passengerCount?: number; avoidTolls?: unknown; departureMode?: string; scheduledAt?: Date | null;
   routeOptions?: Array<{ routeId: string; rank: number; distanceKm: number; durationMin: number;
-    travelDurationMin?: number | null; dwellDurationMin?: number | null; coords?: unknown; legs?: unknown }>;
+    travelDurationMin?: number | null; dwellDurationMin?: number | null; coords?: unknown; legs?: unknown; tollShare?: unknown }>;
 };
 
 function getDeparture(record: StoredPlannerTrip, timeZone: string) {
@@ -46,7 +46,7 @@ export async function getPlannerTripValues(userId: string, tripHistoryId: string
   if (!Types.ObjectId.isValid(tripHistoryId)) return null;
   await connectMongoDB();
   const record = await TripHistory.findOne({ _id: tripHistoryId, userId })
-    .select("country timeZone origin destination stops passengerCount departureMode scheduledAt")
+    .select("country timeZone origin destination stops passengerCount avoidTolls departureMode scheduledAt")
     .lean() as StoredPlannerTrip | null;
   if (!record) return null;
 
@@ -59,7 +59,7 @@ export async function getPlannerTripValues(userId: string, tripHistoryId: string
   const { departureMode, scheduledLocal } = getDeparture(record, getTripTimeZone(record.timeZone, country));
   return {
     country,
-    values: { origin, destination, stops, passengerCount: record.passengerCount ?? 1, departureMode, scheduledLocal },
+    values: { origin, destination, stops, passengerCount: record.passengerCount ?? 1, avoidTolls: record.avoidTolls === true, departureMode, scheduledLocal },
   };
 }
 
@@ -74,7 +74,9 @@ export async function getPlannerTrip(userId: string, tripHistoryId: string, rout
     if (!route.routeId || coords.length < 2 || !Number.isFinite(route.rank) || !Number.isFinite(route.distanceKm) || !Number.isFinite(route.durationMin)) return [];
     return [{ id: route.routeId, rank: route.rank, coords, distanceKm: route.distanceKm, durationMin: route.durationMin,
       travelDurationMin: route.travelDurationMin ?? route.durationMin, dwellDurationMin: route.dwellDurationMin ?? 0,
-      legs: normalizeRouteLegs(route.legs) }];
+      legs: normalizeRouteLegs(route.legs),
+      // Left out when it isn't known, so nothing is said about tolls.
+      ...(typeof route.tollShare === "number" && Number.isFinite(route.tollShare) ? { tollShare: route.tollShare } : {}) }];
   });
   if (!routes.some((route) => route.id === routeId) || !record.origin || !record.destination) return null;
   const country = resolveCountry(record.country);
@@ -87,6 +89,6 @@ export async function getPlannerTrip(userId: string, tripHistoryId: string, rout
   return {
     country, tripHistoryId, selectedRouteId: routeId, routes, scheduledAt, timeZone,
     values: { origin: place(record.origin), destination: place(record.destination), stops: (record.stops ?? []).map(place),
-      passengerCount: record.passengerCount ?? 1, departureMode, scheduledLocal },
+      passengerCount: record.passengerCount ?? 1, avoidTolls: record.avoidTolls === true, departureMode, scheduledLocal },
   };
 }

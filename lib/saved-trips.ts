@@ -63,6 +63,7 @@ export type SavedTripDetail = {
   destination: TripLocation;
   stops: TripStop[];
   passengerCount: number;
+  avoidTolls: boolean;
   /** The IANA zone at the origin. */
   timeZone: string;
   createdAt: string;
@@ -79,6 +80,7 @@ type StoredSavedTrip = {
   destination: StoredLocation;
   stops?: StoredLocation[];
   passengerCount?: number;
+  avoidTolls?: unknown;
   timeZone?: unknown;
   createdAt?: Date;
   updatedAt?: Date;
@@ -110,6 +112,7 @@ export function serializeSavedTrip(record: StoredSavedTrip): SavedTripDetail {
     destination: toLocation(record.destination),
     stops: Array.isArray(record.stops) ? record.stops.map(toStop) : [],
     passengerCount: record.passengerCount ?? 1,
+    avoidTolls: record.avoidTolls === true,
     timeZone: getTripTimeZone(record.timeZone, country),
     createdAt: toIso(record.createdAt),
     updatedAt: toIso(record.updatedAt),
@@ -252,6 +255,7 @@ export async function createSavedTrip({
       destination: trip.destination,
       stops: trip.stops,
       passengerCount: trip.passengerCount,
+      avoidTolls: trip.avoidTolls,
       timeZone: trip.timeZone,
     });
 
@@ -315,6 +319,7 @@ export async function updateSavedTrip({
     record.destination = patch.trip.destination;
     record.stops = patch.trip.stops;
     record.passengerCount = patch.trip.passengerCount;
+    record.avoidTolls = patch.trip.avoidTolls;
     record.timeZone = patch.trip.timeZone;
   }
 

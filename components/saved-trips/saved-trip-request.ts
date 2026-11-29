@@ -6,11 +6,12 @@ export function savedTripRequest(input: {
   origin: PlaceResult;
   destination: PlaceResult;
   passengerCount: number;
+  avoidTolls: boolean;
   initialTrip?: SavedTripDetail | null;
 }) {
-  const { name, origin, destination, passengerCount, initialTrip } = input;
+  const { name, origin, destination, passengerCount, avoidTolls, initialTrip } = input;
   return {
-    name: name.trim(), origin, destination, passengerCount,
+    name: name.trim(), origin, destination, passengerCount, avoidTolls,
     stops: initialTrip?.stops ?? [],
     ...(initialTrip ? { expectedUpdatedAt: initialTrip.updatedAt } : {}),
   };

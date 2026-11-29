@@ -24,7 +24,7 @@ type SavedTripUpdateBody = TripValidationPayload & {
 };
 
 /** Fields that, if present, mean the trip itself has to be re-validated. */
-const TRIP_FIELDS = ["origin", "destination", "stops", "passengerCount"] as const;
+const TRIP_FIELDS = ["origin", "destination", "stops", "passengerCount", "avoidTolls"] as const;
 
 function unauthorized() {
   return NextResponse.json(
@@ -48,6 +48,7 @@ function firstValidationError(errors: TripValidationErrors) {
     errors.passengerCount ??
     errors.departureMode ??
     errors.scheduledAt ??
+    errors.avoidTolls ??
     "Please check your trip details."
   );
 }
@@ -129,6 +130,7 @@ export async function PATCH(req: NextRequest, { params }: RouteContext) {
       destination: body.destination ?? existing.destination,
       stops: body.stops ?? existing.stops,
       passengerCount: body.passengerCount ?? existing.passengerCount,
+      avoidTolls: body.avoidTolls ?? existing.avoidTolls,
       // A saved trip has no departure of its own; see the POST route.
       departureMode: "now",
     };

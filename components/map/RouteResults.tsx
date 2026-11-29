@@ -1,12 +1,23 @@
 "use client";
 
+import { useState } from "react";
 import { cn } from "@/lib/utils";
 import {
   type RouteResult,
   type TripTrafficResult,
 } from "@/lib/routing";
 import { AlertTriangle, Clock3, Gauge } from "lucide-react";
+import {
+  describeRouteDifference,
+  describeTollResult,
+  getTollLabel,
+  ROUTE_SORT_OPTIONS,
+  sortRoutes,
+  TOLL_NOTE,
+  type RouteSort,
+} from "@/lib/route-comparison";
 import { COUNTRY_CONFIG } from "@/lib/country-config";
+import Chip from "@/components/ui/chip";
 import ListRow from "@/components/ui/list-row";
 import Pill from "@/components/ui/pill";
 
@@ -24,6 +35,10 @@ type Props = {
    * meets the road. Empty for ordinary street addresses.
    */
   accessNotes?: string[];
+  /** Whether this search avoided toll roads. */
+  avoidTolls?: boolean;
+  /** Set when avoiding tolls has made the selected route a long way round. */
+  detourWarning?: string | null;
 };
 
 export default function RouteResults({
@@ -36,7 +51,11 @@ export default function RouteResults({
   trafficLoading = false,
   trafficError,
   accessNotes = [],
+  avoidTolls = false,
+  detourWarning = null,
 }: Props) {
+  const [sort, setSort] = useState<RouteSort>("suggested");
+
   if (routes.length === 0) return null;
 
   const activeRoute = routes.find((r) => r.id === activeRouteId) ?? routes[0];
@@ -44,7 +63,12 @@ export default function RouteResults({
   const dwellDurationMin = activeRoute.dwellDurationMin ?? 0;
   const travelDurationMin =
     activeRoute.travelDurationMin ?? activeRoute.durationMin - dwellDurationMin;
-  const hasOneDistinctRoute = !isMultiStop && routes.length === 1;
+  const suggested = routes.find((route) => route.rank === 1) ?? routes[0];
+  const canCompare = !isMultiStop && routes.length > 1;
+  const tollResult = describeTollResult(routes, avoidTolls);
+  const activeTollLabel = getTollLabel(activeRoute);
+  const hasTollLabel = routes.some((route) => getTollLabel(route) !== null);
+  const hasOneRoute = !isMultiStop && routes.length === 1;
   const routeSaveMessage =
     routeSaveStatus === "saving"
       ? "Saving selected route..."
@@ -62,12 +86,42 @@ export default function RouteResults({
         <div className="flex items-center justify-between gap-3">
           <h2 className="text-sm font-semibold text-foreground">Route results</h2>
         </div>
+        {canCompare && (
+          <>
+            <div role="group" aria-label="Sort routes" className="flex flex-wrap gap-2 pt-1">
+              {ROUTE_SORT_OPTIONS.map((option) => (
+                <Chip key={option.value} selected={sort === option.value} buttonProps={{ onClick: () => setSort(option.value) }}>
+                  {option.label}
+                </Chip>
+              ))}
+            </div>
+            {sort === "fastest" && (
+              <p className="text-xs text-muted-foreground">Uses estimated times, without live traffic.</p>
+            )}
+          </>
+        )}
       </div>
 
+      {/* Before the routes, because it can change which one to choose. */}
+      {detourWarning && (
+        <p role="alert" className="flex items-start gap-2 rounded-xl border border-primary/50 bg-primary/10 px-3 py-2.5 text-xs leading-snug text-foreground">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
+          <span>{detourWarning}</span>
+        </p>
+      )}
+      {tollResult && (
+        <p role="status" className="flex items-start gap-2 rounded-xl border border-border bg-muted/60 px-3 py-2.5 text-xs leading-snug text-foreground">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
+          <span>{tollResult}</span>
+        </p>
+      )}
+
       {!isMultiStop &&
-        routes.map((route, index) => {
+        sortRoutes(routes, sort).map((route, index) => {
           const active = route.id === (activeRouteId ?? routes[0].id);
           const badge = route.rank === 1 ? "Suggested" : "Alternative";
+          const difference = describeRouteDifference(route, suggested);
+          const tollLabel = getTollLabel(route);
 
           return (
             <ListRow
@@ -82,6 +136,8 @@ export default function RouteResults({
               meta={<>
                     {route.distanceKm} km • {route.durationMin} min
                     {active && traffic && <span className={cn("ml-1 font-medium", { low: "text-emerald-400", moderate: "text-amber-400", high: "text-orange-400", severe: "text-red-400" }[traffic.totals.congestionLevel])}> • {traffic.totals.congestionLevel} traffic</span>}
+                    {difference && <span className="block">{difference}</span>}
+                    {tollLabel && <span className="block">{tollLabel}</span>}
               </>}
             />
           );
@@ -97,6 +153,7 @@ export default function RouteResults({
               {travelDurationMin} min travel · {dwellDurationMin} min wait
             </p>
           )}
+          {activeTollLabel && <p className="mb-2 text-xs text-muted-foreground">{activeTollLabel}</p>}
           <div className="space-y-1.5">
             {activeRoute.legs.map((leg, i) => (
               <div
@@ -119,7 +176,8 @@ export default function RouteResults({
         </div>
       )}
 
-      {hasOneDistinctRoute && <p className="px-3 text-xs text-muted-foreground">Only one distinct route found.</p>}
+      {/* Not "only one was found": some searches only ask for one. */}
+      {hasOneRoute && <p className="px-3 text-xs text-muted-foreground">Only one route is shown for this trip.</p>}
       {routeSaveMessage && <p role="status" className={cn("px-3 text-xs", routeSaveStatus === "error" ? "text-destructive" : "text-muted-foreground")}>{routeSaveMessage}</p>}
       {accessNotes.map((note) => (
         <p key={note} className="flex items-start gap-2 px-3 text-xs text-muted-foreground">
@@ -127,6 +185,8 @@ export default function RouteResults({
           <span>{note}</span>
         </p>
       ))}
+
+      {hasTollLabel && <p className="px-3 text-xs text-muted-foreground">{TOLL_NOTE}</p>}
 
       <TrafficSummary
         traffic={traffic}

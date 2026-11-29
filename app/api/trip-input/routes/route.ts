@@ -5,6 +5,7 @@ import {
   RouteServiceError,
 } from "@/lib/route-service";
 import { auth } from "@/lib/auth";
+import { hasTollInfo } from "@/lib/country-config";
 import { getUserCountry } from "@/lib/user-country";
 import { createTripHistoryRecord } from "@/lib/trip-history";
 import {
@@ -42,8 +43,12 @@ function getRoundedCoordinate(value: number) {
   return Number(value.toFixed(5));
 }
 
-function getRouteCacheKey(data: ValidatedTripInput) {
+function getRouteCacheKey(data: ValidatedTripInput, includeTolls: boolean) {
   return JSON.stringify({
+    // Without these, someone avoiding tolls could be given a cached route
+    // with them, or one that doesn't say whether it has any.
+    avoidTolls: data.avoidTolls,
+    includeTolls,
     origin: [
       getRoundedCoordinate(data.origin.lat),
       getRoundedCoordinate(data.origin.lng),
@@ -208,7 +213,8 @@ async function handlePost(req: NextRequest) {
     );
   }
 
-  const cacheKey = getRouteCacheKey(validation.data);
+  const includeTolls = hasTollInfo(country);
+  const cacheKey = getRouteCacheKey(validation.data, includeTolls);
   const cached = routeCache.get(cacheKey);
 
   if (cached && cached.expiresAt > now) {
@@ -239,7 +245,8 @@ async function handlePost(req: NextRequest) {
     const fetchedRoutes = await fetchRouteSuggestions(
       validation.data.origin,
       validation.data.destination,
-      validation.data.stops
+      validation.data.stops,
+      { avoidTolls: validation.data.avoidTolls, includeTolls }
     );
 
     const cacheRoutes = stripRouteLabels(fetchedRoutes);

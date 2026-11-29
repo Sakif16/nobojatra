@@ -10,6 +10,7 @@ export type FrequentTripCard = {
   origin: { label: string; lat: number; lng: number };
   destination: { label: string; lat: number; lng: number };
   passengerCount: number;
+  avoidTolls: boolean;
   tripCount: number;
 };
 
@@ -62,6 +63,7 @@ export default function PlanAgainCards({ trips, onPlanAgain }: Props) {
                   },
                   stops: [],
                   passengerCount: trip.passengerCount,
+                  avoidTolls: trip.avoidTolls,
                   departureMode: "now",
                   scheduledLocal: null,
                 })

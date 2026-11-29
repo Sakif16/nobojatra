@@ -26,6 +26,7 @@ import type {
   ValidatedTripInput,
 } from "@/lib/trip-input";
 import { describeAccessGap } from "@/lib/route-access";
+import { describeTollDetour } from "@/lib/route-comparison";
 import { formatTripDateTime } from "@/lib/trip-time";
 import { canRequestTraffic, describeTrafficUnavailable } from "@/lib/feature-messages";
 import { readJson } from "@/lib/read-json";
@@ -102,6 +103,7 @@ function getFirstValidationError(errors: TripValidationErrors) {
     errors.passengerCount ??
     errors.departureMode ??
     errors.scheduledAt ??
+    errors.avoidTolls ??
     "Please check your trip details."
   );
 }
@@ -166,6 +168,8 @@ function Planner({
   const [searchSequence, setSearchSequence] = useState(0);
   const [routeChanged, setRouteChanged] = useState(false);
   const [passengerCount, setPassengerCount] = useState(restored?.values.passengerCount ?? 1);
+  // Whether the routes on screen were found avoiding tolls.
+  const [avoidedTolls, setAvoidedTolls] = useState(restored?.values.avoidTolls ?? false);
   const [editingTrip, setEditingTrip] = useState(false);
   const [tripHistoryId, setTripHistoryId] = useState<string | null>(restored?.tripHistoryId ?? null);
   const [historyMessage, setHistoryMessage] = useState<string | null>(restored ? "Restored from trip history" : null);
@@ -247,6 +251,7 @@ function Planner({
     setDestination(null);
     setStops([]);
     setRoutes([]);
+    setAvoidedTolls(false);
     setActiveRouteId(null);
     setTraffic(null);
     setTrafficLoading(false);
@@ -328,6 +333,7 @@ function Planner({
           destination: values.destination,
           stops: values.stops,
           passengerCount: values.passengerCount,
+          avoidTolls: values.avoidTolls,
           departureMode: values.departureMode,
           scheduledLocal: values.scheduledLocal,
           country,
@@ -351,6 +357,7 @@ function Planner({
 
       const result = await fetchRoutes(originPt, destPt, stopPts, {
         passengerCount: validation.data.passengerCount,
+        avoidTolls: validation.data.avoidTolls,
         departureMode: validation.data.departureMode,
         scheduledAt: validation.data.scheduledAt ?? null,
         signal: search.signal,
@@ -363,6 +370,7 @@ function Planner({
       setStops(stopPts);
       setPassengerCount(validation.data.passengerCount);
       setRoutes(result.routes);
+      setAvoidedTolls(validation.data.avoidTolls);
       setSearchSequence((sequence) => sequence + 1);
       setRouteChanged(false);
       setTripHistoryId(result.tripHistoryId);
@@ -418,6 +426,9 @@ function Planner({
   const accessNotes = (shownRoute?.accessGaps ?? []).map((gap) =>
     describeAccessGap(gap, waypointLabels)
   );
+  const detourWarning = shownRoute && origin && destination
+    ? describeTollDetour(shownRoute, [origin, ...stops, destination], avoidedTolls)
+    : null;
 
   // Use the active route for fare params, falling back to the first route.
   const fareRoute =
@@ -483,6 +494,8 @@ function Planner({
                 trafficLoading={trafficLoading}
                 trafficError={trafficError}
                 accessNotes={accessNotes}
+                avoidTolls={avoidedTolls}
+                detourWarning={detourWarning}
               />
             </>
           )}
