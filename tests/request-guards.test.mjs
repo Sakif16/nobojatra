@@ -231,9 +231,11 @@ test("place search needs a session, repeats come from the cache, and each accoun
     upstream.push(String(url));
     return {
       ok: true,
-      json: async () => [{ place_id: 1, display_name: "Dhanmondi, Dhaka", lat: "23.7461", lon: "90.3742" }],
+      json: async () => ({ features: [{ geometry: { coordinates: [90.3742, 23.7461] }, properties: { gid: "1", name: "Dhanmondi", label: "Dhanmondi, Dhaka" } }] }),
     };
   };
+  const previousKey = process.env.ORS_API_KEY;
+  process.env.ORS_API_KEY = "test-key";
   let userId = "user-1";
   const route = (auth) =>
     load("app/api/trip-input/autocomplete/route.ts", { "next/server": nextServer, "@/lib/auth": auth });
@@ -258,7 +260,8 @@ test("place search needs a session, repeats come from the cache, and each accoun
     const repeat = await search(handler, "  dhanmondi ");
     assert.equal(repeat.headers["X-Place-Cache"], "HIT");
     assert.deepEqual(repeat.body.data, first.body.data);
-    assert.equal(upstream.length, 1);
+    // One search is two calls: areas, then everything.
+    assert.equal(upstream.length, 2);
 
     assert.equal((await search(handler, "x".repeat(121))).status, 400);
 
@@ -268,7 +271,7 @@ test("place search needs a session, repeats come from the cache, and each accoun
     }
     const limited = await search(handler, "one too many");
     assert.equal(limited.status, 429);
-    assert.equal(upstream.length, 30);
+    assert.equal(upstream.length, 60);
 
     // A cached answer is still served, and another account is not affected.
     assert.equal((await search(handler, "Dhanmondi")).status, 200);
@@ -276,5 +279,7 @@ test("place search needs a session, repeats come from the cache, and each accoun
     assert.equal((await search(handler, "somewhere else")).status, 200);
   } finally {
     globalThis.fetch = previousFetch;
+    if (previousKey === undefined) delete process.env.ORS_API_KEY;
+    else process.env.ORS_API_KEY = previousKey;
   }
 });

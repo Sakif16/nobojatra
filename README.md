@@ -39,10 +39,10 @@ Live at: https://nobojatra-re.onrender.com/
 - **BetterAuth** (authentication & session management)
 - **MongoDB** (database)
 - **Mongoose** (schemas & models)
-- **OpenRouteService** (routing data)
+- **OpenRouteService / HeiGIT** (routing data and place suggestions)
 - **OpenWeatherMap** (weather-aware fare logic)
 - **TomTom** (live traffic delays and traffic map overlay)
-- **Nominatim / OpenStreetMap** (place search and map tiles)
+- **Nominatim / OpenStreetMap** (one-off place lookups and map tiles)
 - **Leaflet** (maps)
 - **Mailjet** (password reset and verification emails)
 
@@ -74,7 +74,7 @@ The app checks these when it starts. If a required variable is missing it stops 
 | `MONGODB_URI` | Yes | MongoDB connection string. The app will not start without it |
 | `BETTER_AUTH_SECRET` | Yes | Random string of at least 32 characters used to sign sessions (for example `openssl rand -base64 32`). The app will not start without it |
 | `BETTER_AUTH_URL` | Yes | The app's URL, for example `http://localhost:3000`. The app will not start without it |
-| `ORS_API_KEY` | Yes | OpenRouteService key for route search. The app will not start without it |
+| `ORS_API_KEY` | Yes | OpenRouteService (HeiGIT) key for route search and place suggestions. The app will not start without it |
 | `OPENWEATHER_API_KEY` | Optional | Weather on fares and rankings. Without it, fares carry no weather adjustment and the screens say weather is not set up |
 | `TOMTOM_API_KEY` | Optional | Live traffic and the map's traffic overlay. Without it, times and fares use no traffic data and the screens say traffic is not set up |
 | `PATHAO_FARE_API` | Optional | Pathao's own fare estimates. Without it, fares come from the seeded rate card and are labelled as rate-card estimates |
@@ -84,10 +84,10 @@ The app checks these when it starts. If a required variable is missing it stops 
 | `OLLAMA_API_KEY` | Optional | The trip assistant behind the chat button (Ollama Cloud, paid per token). Chats are saved to the account for 30 days. Without it the button is hidden. `OLLAMA_CHAT_MODEL` (default `glm-5.3-flash`), `OLLAMA_BASE_URL` (default `https://ollama.com/api`) and `OLLAMA_THINK` tune it; `DEMO_BUDGET_OLLAMA` caps model calls per day (default 400) |
 | `NEXT_PUBLIC_TM_MODEL_URL` | Optional | Image model used by photo search. Without it, photo search is disabled and the planner explains why. Read at build time, so rebuild after changing it |
 | `MONGODB_DB` | Optional | Database for app and auth data. Defaults to `nobojatra`. Changing it on an existing database hides every existing account |
-| `NOMINATIM_USER_AGENT` | Optional | Identifies the app to the place-search service. Defaults to the app name and this repository's URL. Set it only to add a contact email |
-| `NOMINATIM_BASE_URL` | Optional | Place-search server. Defaults to the public OpenStreetMap one |
+| `NOMINATIM_USER_AGENT` | Optional | Identifies the app to Nominatim, used for one-off place lookups. Defaults to the app name and this repository's URL. Set it only to add a contact email |
+| `NOMINATIM_BASE_URL` | Optional | Nominatim server for one-off place lookups. Defaults to the public OpenStreetMap one. Search suggestions do not use it |
 | `OPENWEATHER_BASE_URL` | Optional | OpenWeatherMap API URL. Defaults to the standard one |
-| `DEMO_BUDGET_<PROVIDER>` | Optional | Daily cap on calls to one provider, for example `DEMO_BUDGET_NOMINATIM=500`. Providers: `NOMINATIM`, `OPENROUTESERVICE`, `TOMTOM_ROUTING`, `TOMTOM_TILES`, `OPENWEATHER`, `PATHAO`. Defaults are in `lib/provider-budget.ts` |
+| `DEMO_BUDGET_<PROVIDER>` | Optional | Daily cap on calls to one provider, for example `DEMO_BUDGET_NOMINATIM=500`. Providers: `NOMINATIM`, `OPENROUTESERVICE`, `HEIGIT_GEOCODING`, `TOMTOM_ROUTING`, `TOMTOM_TILES`, `OPENWEATHER`, `PATHAO`. Defaults are in `lib/provider-budget.ts` |
 | `NEXT_PUBLIC_CARTO_API_KEY` | Optional | Public, website-restricted CARTO basemap key. Without it, the map uses OpenStreetMap tiles. Set it before building |
 | `NEXT_PUBLIC_MAPBOX_TOKEN` | Leave unset | Mapbox is not used. Setting it switches to Mapbox map layers that aren't configured correctly |
 
@@ -147,7 +147,8 @@ Server-side routing, place search, traffic, weather and live fare requests have 
 | Service | Used for | When it is unset, fails, or runs out of budget |
 |---|---|---|
 | OpenRouteService | Routes, distance and time | Required. When alternatives exceed the provider’s distance limit, routing retries for one route; other provider errors are shown. If routing fails entirely, the planner shows an error and nothing further can be planned |
-| Nominatim (OpenStreetMap) | Place search and naming a dropped pin | Search shows an error. Reverse geocoding falls back to a generic label, so map pins and current-location coordinates remain usable |
+| HeiGIT geocoding | Suggestions while typing a place. Two calls a search, with repeats cached for 10 minutes | Search shows an error |
+| Nominatim (OpenStreetMap) | The assistant’s place lookups and naming the current location, at most one request a second. Its public server forbids autocomplete, so never use it for suggestions | The assistant says place search is unavailable. Reverse geocoding falls back to a generic label, so map pins and current-location coordinates remain usable |
 | TomTom | Traffic delay and the traffic overlay | Times and fares use no traffic data, and the screens say so. Always the case in Bangladesh, where TomTom has no traffic data |
 | OpenWeatherMap | Current weather for trips leaving now; a forecast for scheduled trips | Fares carry no weather adjustment and no vehicle is held back for weather. The screens say so |
 | Pathao fare service | Pathao estimates | Pathao fares come from the rate card and are labelled "Rate-card estimate" |

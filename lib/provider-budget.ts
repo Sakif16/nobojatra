@@ -23,6 +23,8 @@ import ProviderUsage from "@/models/ProviderUsage";
 export const PROVIDER_DAILY_BUDGETS = {
   nominatim: 2000,
   openrouteservice: 1500,
+  // Place suggestions, at two calls a search. The plan allows 3000 a day.
+  heigit_geocoding: 2800,
   tomtom_routing: 2000,
   tomtom_tiles: 20000,
   openweather: 800,

@@ -52,6 +52,15 @@ export type CountryConfig = {
    * future city- or region-scoped entry would need it again.
    */
   useBoundedViewbox: boolean;
+  /**
+   * Place suggestions near here come first; places elsewhere still match.
+   *
+   * Only Bangladesh has one. Many of its place names repeat, and without it
+   * "Uttara" and "Mirpur" list other divisions before the parts of Dhaka. In
+   * the US and UK it hid better-known places: favouring New York put a
+   * Brooklyn restaurant above Washington's Union Station.
+   */
+  suggestionFocus?: { lat: number; lng: number };
   /** ISO 4217, stored on trip records so history renders in its own currency. */
   currency: string;
   currencySymbol: string;
@@ -154,6 +163,7 @@ export const COUNTRY_CONFIG: Record<CountryCode, CountryConfig> = {
     bounds: { west: 88.0, south: 20.5, east: 92.7, north: 26.7 },
     nominatimCountryCode: "bd",
     useBoundedViewbox: false,
+    suggestionFocus: { lat: 23.8103, lng: 90.4125 },
     currency: "BDT",
     currencySymbol: "৳",
     fallbackWeatherPoint: { lat: 23.8103, lng: 90.4125 },

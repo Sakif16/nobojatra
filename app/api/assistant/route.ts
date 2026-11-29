@@ -15,7 +15,7 @@ import { readAssistantRequest } from "@/lib/assistant/request";
 import { runAssistantTurn, TURN_DEADLINE_MS } from "@/lib/assistant/turn";
 import type { ToolDeps } from "@/lib/assistant/tools";
 import { ASSISTANT_LIMITS, type AssistantCard, type AssistantContext, type AssistantEvent, type Suggestion } from "@/lib/assistant/types";
-import { GET as placeSearchHandler } from "@/app/api/trip-input/autocomplete/route";
+import { GET as placeSearchHandler } from "@/app/api/trip-input/place-search/route";
 import { POST as routesHandler } from "@/app/api/trip-input/routes/route";
 import { POST as faresHandler } from "@/app/api/fares/route";
 
@@ -73,7 +73,7 @@ function endpointDeps(req: NextRequest, country: string, signal: AbortSignal): T
 
   return {
     async searchPlaces(query) {
-      const url = at("/api/trip-input/autocomplete");
+      const url = at("/api/trip-input/place-search");
       url.searchParams.set("query", query);
       url.searchParams.set("country", country);
       const { status, body } = await callEndpoint(placeSearchHandler, url, cookie, undefined, signal);
