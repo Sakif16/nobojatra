@@ -25,7 +25,7 @@ import os from "node:os";
 import path from "node:path";
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
-const USER_COLLECTIONS = ["triphistories", "savedtrips", "userprofiles", "alerts", "assistantconversations"];
+const USER_COLLECTIONS = ["triphistories", "savedtrips", "userprofiles", "alerts", "assistantconversations", "tripreminders"];
 
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 

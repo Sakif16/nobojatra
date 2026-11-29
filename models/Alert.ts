@@ -57,6 +57,18 @@ const AlertSchema = new Schema(
       type: String,
       default: null,
     },
+    // For a reminder, the kind of trip it is for and that trip's id. The link
+    // is built from these when it is read (see lib/alerts.ts). No URL is
+    // ever stored.
+    kind: {
+      type: String,
+      enum: ["scheduled", "saved"],
+      default: undefined,
+    },
+    targetId: {
+      type: Schema.Types.ObjectId,
+      default: undefined,
+    },
   },
   {
     timestamps: true,

@@ -32,9 +32,11 @@ import Place from "@/models/Place";
 import SavedTrip from "@/models/SavedTrip";
 import TrafficData from "@/models/TrafficData";
 import TripHistory from "@/models/TripHistory";
+import TripReminder from "@/models/TripReminder";
 import UserProfile from "@/models/UserProfile";
 
 export type AccountCleanupSummary = {
+  reminders: number;
   alerts: number;
   savedTrips: number;
   trafficData: number;
@@ -78,6 +80,11 @@ export async function deleteAccountData(
   const appDb = mongoose.connection.db;
   if (!appDb) throw new Error("Mongoose connection has no database handle.");
 
+  // Before the notifications. A reminder being sent right now then finds that
+  // it has gone and takes its notification back (see lib/reminders.ts), so
+  // none can be added after they are deleted below.
+  const reminders = await TripReminder.deleteMany({ userId });
+
   // Keep the owner routes until every dependent deletion has succeeded. If
   // traffic deletion fails, a retry can still discover its route IDs.
   // Settle all siblings before returning a failure so a retry cannot overlap
@@ -116,6 +123,7 @@ export async function deleteAccountData(
   const routesDeleted = await Route.deleteMany({ userId });
 
   return {
+    reminders: reminders.deletedCount,
     alerts,
     savedTrips,
     trafficData,

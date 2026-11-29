@@ -513,7 +513,7 @@ test("Plan again keeps the most recent choice", async () => {
 
 test("using or editing a saved trip doesn't change its choice", () => {
   const { serializeSavedTrip } = load("lib/saved-trips.ts", {
-    mongoose: requirePackage("mongoose"), "@/lib/mongodb": async () => {}, "@/models/SavedTrip": {},
+    mongoose: requirePackage("mongoose"), "@/lib/mongodb": async () => {}, "@/models/SavedTrip": {}, "@/lib/reminder-sync": {},
   });
   const saved = (rest) => serializeSavedTrip({ _id: "1", name: "Trip", country: "US", origin: PLACES.US[0], destination: PLACES.US[1], ...rest });
   assert.equal(saved({ avoidTolls: true }).avoidTolls, true);
