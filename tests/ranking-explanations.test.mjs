@@ -150,7 +150,7 @@ test("a vehicle's time is shown as an estimate, and a lone option gets no score"
   const screen = fs.readFileSync(path.join(root, "components/FareResults.tsx"), "utf8");
 
   assert.match(screen, /est\. \$\{v\.ranking\.adjustedDurationMin\} min/);
-  assert.match(screen, /const showRanking = sort === 'best' && available\.length > 1 && rankingSummary\?\.comparable === true/);
+  assert.match(screen, /const showRanking = sort === 'best' && shown\.length > 1 && shownSummary\.comparable/);
   assert.match(screen, /showRanking && v\.ranking && <span[^>]*>\s*<Pill[^>]*>\{riskBadgeLabel/);
   assert.match(screen, /nothing to rank it against/);
 });

@@ -58,25 +58,56 @@ function describeRisk(basis: RiskBasis) {
   return "Weather and traffic are unknown, so risk isn't counted.";
 }
 
-/** The whole rule: what was compared, what wasn't and why, and the weights used. */
-export function describeRanking(summary: RankingSummary, basis: RiskBasis): string {
+/** Why time isn't compared, short enough for its button. Null when it is. */
+export function describeTimeExclusion(summary: RankingSummary): string | null {
+  const reason = summary.excluded.time;
+
+  if (!reason) return null;
+  if (reason === "no_traffic") return "no live traffic";
+  return reason === "same" ? "same for every ride" : "some times missing";
+}
+
+/**
+ * The rule in short: what was compared, what wasn't and why, and the weights
+ * used. `shownCount` is set when filters hide some rides.
+ */
+export function describeRanking(
+  summary: RankingSummary,
+  { shownCount }: { shownCount?: number } = {},
+): string {
+  const scope = shownCount === undefined ? [] : [`Comparing only the ${shownCount} rides shown.`];
   const excluded = METRICS.flatMap((metric) => {
     const reason = summary.excluded[metric];
     return reason ? [EXCLUDED_TEXT[metric][reason] ?? ""] : [];
   }).filter(Boolean);
 
   if (!summary.comparable) {
-    return [...excluded, "Nothing tells these rides apart, so they aren't ranked. They're listed by estimated fare."].join(" ");
+    return [...scope, ...excluded, "Nothing tells these rides apart, so they aren't ranked. They're listed by estimated fare."].join(" ");
   }
 
   const shares = join(getWeightPercents(summary.weights).map(({ metric, percent }) => `${percent}% ${metric}`));
 
+  return [...scope, ...excluded, `Ranked ${shares}.`].join(" ");
+}
+
+/**
+ * The rest of the rule: risk, where comfort ratings come from, and what set
+ * the weights. `forThisTrip` is set when the priority was chosen on this page
+ * instead of in Profile. Null when nothing was ranked.
+ */
+export function describeRankingDetails(
+  summary: RankingSummary,
+  basis: RiskBasis,
+  { forThisTrip = false }: { forThisTrip?: boolean } = {},
+): string | null {
+  if (!summary.comparable) return null;
+
   return [
-    ...excluded,
-    `Ranked ${shares}.`,
     describeRisk(basis),
     ...(summary.weights.comfort > 0 ? ["Comfort is the app's own rating for each type of ride, not reviews."] : []),
-    "Your travel priority in Profile sets the weights.",
+    forThisTrip
+      ? "The priority you chose sets the weights for this trip only."
+      : "Your travel priority in Profile sets the weights.",
   ].join(" ");
 }
 
@@ -140,9 +171,12 @@ export function explainRide(
   rides: Ranked[],
   summary: RankingSummary,
   formatMoney: FormatMoney,
+  { isFiltered = false }: { isFiltered?: boolean } = {},
 ): string | null {
   if (!summary.comparable) return null;
 
+  // With rides hidden, "the lowest fare" would mean one that may not be.
+  const shown = isFiltered ? " shown" : "";
   const others = rides.filter((other) => other !== ride);
   const { weights } = summary;
   const reasons: string[] = [];
@@ -150,17 +184,17 @@ export function explainRide(
   if (weights.cost > 0) {
     const lowest = Math.min(...others.map((other) => other.fare.mid));
     const difference = Math.round(ride.fare.mid - lowest);
-    if (difference < 0) reasons.push(`about ${formatMoney(-difference)} less than the next-lowest fare`);
-    else if (difference > 0) reasons.push(`about ${formatMoney(difference)} more than the lowest fare`);
-    else reasons.push("about the same as the lowest other fare");
+    if (difference < 0) reasons.push(`about ${formatMoney(-difference)} less than the next-lowest fare${shown}`);
+    else if (difference > 0) reasons.push(`about ${formatMoney(difference)} more than the lowest fare${shown}`);
+    else reasons.push(`about the same as the lowest other fare${shown}`);
   }
 
   if (weights.time > 0) {
     const shortest = Math.min(...others.map((other) => other.adjustedDurationMin));
     const difference = Math.round(ride.adjustedDurationMin - shortest);
-    if (difference < 0) reasons.push(`about ${-difference} min faster than the next-fastest ride`);
-    else if (difference > 0) reasons.push(`about ${difference} min slower than the fastest`);
-    else reasons.push("about as fast as the fastest other ride");
+    if (difference < 0) reasons.push(`about ${-difference} min faster than the next-fastest ride${shown}`);
+    else if (difference > 0) reasons.push(`about ${difference} min slower than the fastest${isFiltered ? " ride shown" : ""}`);
+    else reasons.push(`about as fast as the fastest other ride${shown}`);
   }
 
   if (weights.comfort > 0) reasons.push(`comfort ${ride.comfortScore} out of ${MAX_COMFORT}`);
@@ -183,15 +217,17 @@ export function describeProsAndCons(
     weatherRestricted: boolean;
     restrictionReason: string | null;
   },
-  { hasWeatherReading }: { hasWeatherReading: boolean },
+  { hasWeatherReading, isFiltered = false }: { hasWeatherReading: boolean; isFiltered?: boolean },
 ): { pros: string[]; cons: string[] } {
   const { leads, riskBand, riskBasis } = ride;
+  // These compare a ride with the others, so they say when some are hidden.
+  const shown = isFiltered ? " shown" : "";
   const pros = [
-    ...pick(leads.cost, "Lowest estimated fare", "Among the lowest fares"),
-    ...pick(leads.time, "Shortest estimated time", "Among the shortest times"),
-    ...pick(leads.comfort, "Highest comfort rating", "Joint-highest comfort rating"),
+    ...pick(leads.cost, `Lowest estimated fare${shown}`, `Among the lowest fares${shown}`),
+    ...pick(leads.time, `Shortest estimated time${shown}`, `Among the shortest times${shown}`),
+    ...pick(leads.comfort, `Highest comfort rating${shown}`, `Joint-highest comfort rating${shown}`),
   ];
-  const cons = pick(ride.dearest, "Highest estimated fare", "Among the highest fares");
+  const cons = pick(ride.dearest, `Highest estimated fare${shown}`, `Among the highest fares${shown}`);
 
   // Already said if it has the highest rating.
   if (!leads.comfort && ride.comfortScore >= 4) pros.push("High comfort rating");

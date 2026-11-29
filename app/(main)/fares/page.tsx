@@ -6,7 +6,7 @@ import { getRequestSession } from '@/lib/request-context'
 export const metadata: Metadata = { title: 'Fare estimates' }
 
 interface Props {
-  searchParams: Promise<{ tripHistoryId?: string; routeId?: string; sort?: string }>
+  searchParams: Promise<{ tripHistoryId?: string; routeId?: string }>
 }
 
 export default async function FaresPage({ searchParams }: Props) {
@@ -22,11 +22,7 @@ export default async function FaresPage({ searchParams }: Props) {
 
   if (!tripHistoryId || !routeId) redirect('/')
 
-  return (
-    <FareResults
-      tripHistoryId={tripHistoryId}
-      routeId={routeId}
-      initialSort={params.sort === 'best' ? 'best' : undefined}
-    />
-  )
+  // The order, priority and filters are in the address too. FareResults reads
+  // them there, because changing them doesn't come back to the server.
+  return <FareResults tripHistoryId={tripHistoryId} routeId={routeId} />
 }
