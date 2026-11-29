@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { MapPin } from "lucide-react";
 import { useCountry } from "@/components/country/CountryProvider";
-import { searchPlaces, type PlaceResult } from "@/lib/geocode";
+import { PLACE_SEARCH_FALLBACK, searchPlaces, type PlaceResult } from "@/lib/geocode";
+import { toRequestFailure } from "@/lib/request-error";
 import { cn } from "@/lib/utils";
 
 // A saved shortcut ("Home", "Work", or a custom label) with its resolved
@@ -44,6 +45,8 @@ export default function PlaceAutocomplete({
   const [focused, setFocused] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The search that found nothing. Only shown while it is still what's typed.
+  const [noMatchFor, setNoMatchFor] = useState<string | null>(null);
   // The text the user last typed here, or null once they pick a place. Only
   // that text is searched. A value set from outside — a picked suggestion's
   // full address, a restored trip, a saved place, a swap, a photo match — is
@@ -67,6 +70,7 @@ export default function PlaceAutocomplete({
       debounceRef.current = setTimeout(() => {
         setResults([]);
         setError(null);
+        setNoMatchFor(null);
         setLoading(false);
         setOpen(focused && value.trim().length === 0 && hasSavedPlaces);
       }, 0);
@@ -84,15 +88,17 @@ export default function PlaceAutocomplete({
     debounceRef.current = setTimeout(async () => {
       setLoading(true);
       setError(null);
+      setNoMatchFor(null);
       try {
         const places = await searchPlaces(value, country, request.signal);
         if (request.signal.aborted) return;
         setResults(places);
+        setNoMatchFor(places.length === 0 ? value : null);
         setOpen(true);
-      } catch {
+      } catch (err) {
         if (request.signal.aborted) return;
         setResults([]);
-        setError("Unable to load suggestions.");
+        setError(toRequestFailure(err, PLACE_SEARCH_FALLBACK).message);
         setOpen(true);
       } finally {
         // A replaced request leaves the spinner to the one that replaced it.
@@ -122,6 +128,8 @@ export default function PlaceAutocomplete({
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
+
+  const noMatches = !loading && !error && noMatchFor !== null && noMatchFor === value;
 
   return (
     <div ref={containerRef} className="relative w-full">
@@ -162,7 +170,7 @@ export default function PlaceAutocomplete({
           className
         )}
       />
-      {open && (showSavedList || results.length > 0 || loading || error) && (
+      {open && (showSavedList || results.length > 0 || loading || error || noMatches) && (
         <div className="absolute z-20 mt-1 w-full overflow-hidden rounded-xl border border-border bg-popover shadow-lg">
           {showSavedList ? (
             <>
@@ -194,12 +202,17 @@ export default function PlaceAutocomplete({
           ) : (
             <>
               {loading && (
-                <div className="px-4 py-3 text-sm text-muted-foreground">
+                <div role="status" className="px-4 py-3 text-sm text-muted-foreground">
                   Searching…
                 </div>
               )}
               {!loading && error && (
-                <div className="px-4 py-3 text-sm text-destructive">{error}</div>
+                <div role="alert" className="px-4 py-3 text-sm text-destructive">{error}</div>
+              )}
+              {noMatches && (
+                <div role="status" className="px-4 py-3 text-sm break-words text-muted-foreground">
+                  No places found for “{value.trim()}”. Try a nearby area or a different spelling.
+                </div>
               )}
               {!loading &&
                 !error &&

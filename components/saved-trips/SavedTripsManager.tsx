@@ -11,7 +11,8 @@ import type { SavedTripDetail } from "./types";
 import PageHeader from "@/components/ui/page-header";
 import ListRow from "@/components/ui/list-row";
 import Panel from "@/components/ui/panel";
-import { readJson } from "@/lib/read-json";
+import { requestJson, toRequestFailure } from "@/lib/request-error";
+import { useLoad } from "@/lib/use-load";
 import {
   filterAndSortSavedTrips,
   SAVED_TRIP_SORT_OPTIONS,
@@ -19,8 +20,15 @@ import {
 } from "@/lib/saved-trip-list";
 import StatusMessage from "@/components/ui/status-message";
 import EmptyState from "@/components/ui/empty-state";
+import LoadError from "@/components/ui/load-error";
 import { SkeletonRows } from "@/components/ui/skeleton";
 import { fieldClassName } from "@/components/ui/field-styles";
+
+type SavedTripsResponse = { trips?: SavedTripDetail[]; maxTrips?: number };
+
+const LOAD_FALLBACK = "Something went wrong while loading your saved trips. Please try again.";
+const DELETE_FALLBACK = "Could not delete this trip. Please try again.";
+const NO_TRIPS: SavedTripDetail[] = [];
 
 /**
  * The saved-trips screen: keep the trips you repeat, and open any of them in
@@ -38,59 +46,48 @@ export default function SavedTripsManager({
   // and the empty state have to name it — otherwise switching country looks
   // like the saved trips were lost.
   const { serviceAreaName } = useCountryConfig();
-  const [trips, setTrips] = useState<SavedTripDetail[]>([]);
+  const { data, failure, loading, retry, regionRef } = useLoad(
+    "saved-trips",
+    (signal) => requestJson<SavedTripsResponse>("/api/saved-trips", { signal, fallback: LOAD_FALLBACK }),
+    LOAD_FALLBACK,
+  );
+  // The list as changed here since it was loaded. It belongs to that load, so
+  // loading again starts from what the server has.
+  const [changed, setChanged] = useState<{ from: SavedTripsResponse; trips: SavedTripDetail[] } | null>(null);
+  const trips = (changed && changed.from === data ? changed.trips : data?.trips) ?? NO_TRIPS;
   // How many trips one country's list may hold; told to us by the API.
-  const [maxTrips, setMaxTrips] = useState<number | null>(null);
+  const maxTrips = typeof data?.maxTrips === "number" ? data.maxTrips : null;
+  // A failed delete. Kept apart from a failed load, so it can't hide the list.
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<SavedTripSort>("newest");
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [editingTrip, setEditingTrip] = useState<SavedTripDetail | null>(null);
   // The trip whose delete button was pressed and is waiting to be confirmed.
   const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null);
 
-  useEffect(() => {
-    // setState lives in the promise callbacks, never in the effect body — the
-    // same shape TripHistoryList uses, and what React's compiler rules want.
-    fetch("/api/saved-trips")
-      .then(async (response) => {
-        const payload = await readJson<{
-          success: boolean;
-          trips?: SavedTripDetail[];
-          maxTrips?: number;
-          message?: string;
-        }>(response);
-
-        if (!response.ok || !payload.success) {
-          throw new Error(payload.message ?? "Could not load saved trips.");
-        }
-
-        setTrips(payload.trips ?? []);
-        setMaxTrips(typeof payload.maxTrips === "number" ? payload.maxTrips : null);
-      })
-      .catch((err: unknown) => {
-        setError(err instanceof Error ? err.message : "Could not load saved trips.");
-      })
-      .finally(() => setLoading(false));
-  }, []);
+  function changeTrips(change: (current: SavedTripDetail[]) => SavedTripDetail[]) {
+    if (!data) return;
+    setChanged((previous) => ({
+      from: data,
+      trips: change(previous?.from === data ? previous.trips : (data.trips ?? NO_TRIPS)),
+    }));
+  }
 
   async function deleteTrip(tripId: string) {
     setConfirmingDeleteId(null);
-    setError(null);
+    setDeleteError(null);
 
     try {
-      const response = await fetch(`/api/saved-trips/${tripId}`, { method: "DELETE" });
+      await requestJson(`/api/saved-trips/${tripId}`, { method: "DELETE", fallback: DELETE_FALLBACK });
 
-      if (!response.ok) throw new Error("Delete failed");
-
-      setTrips((current) => current.filter((trip) => trip.id !== tripId));
+      changeTrips((current) => current.filter((trip) => trip.id !== tripId));
       if (editingTrip?.id === tripId) {
         setEditingTrip(null);
         setShowForm(false);
       }
-    } catch {
-      setError("Could not delete this trip. Please try again.");
+    } catch (error) {
+      setDeleteError(toRequestFailure(error, DELETE_FALLBACK).message);
     }
   }
 
@@ -128,7 +125,7 @@ export default function SavedTripsManager({
         )} />
 
       {/* The limit is shown before it is hit, not discovered when a save fails. */}
-      {!loading && !error && maxTrips !== null && (
+      {maxTrips !== null && (
         <p className="text-xs text-muted-foreground">
           {trips.length} of {maxTrips} saved in {serviceAreaName}.
           {listFull ? " Delete one to add another." : ""}
@@ -171,27 +168,36 @@ export default function SavedTripsManager({
           savedPlaces={savedPlaces}
           onCancel={() => setShowForm(false)}
           onCreated={(trip) => {
-            setTrips((current) => editingTrip ? current.map((item) => item.id === trip.id ? trip : item) : [trip, ...current]);
+            // With no list loaded there is nothing to add it to, so load it.
+            if (data) changeTrips((current) => editingTrip ? current.map((item) => item.id === trip.id ? trip : item) : [trip, ...current]);
+            else retry();
             setEditingTrip(null);
             setShowForm(false);
           }}
         />
       </div>}
 
+      {deleteError && <StatusMessage size="sm">{deleteError}</StatusMessage>}
+
+      <div ref={regionRef} tabIndex={-1} className="flex flex-col gap-5 outline-none">
       {loading && <SkeletonRows label="Loading saved trips…" />}
 
-      {error && !loading && <StatusMessage size="sm">{error}</StatusMessage>}
+      {failure && <LoadError failure={failure} title="Could not load your saved trips" onRetry={retry} />}
 
-      {!loading && !error && trips.length === 0 && !showForm && (
+      {data && trips.length === 0 && !showForm && (
         <EmptyState
           icon={<MapPin className="size-5" />}
           title={`No saved trips in ${serviceAreaName} yet`}
           description="Save a trip you make often and plan it again in one tap. Trips saved in another country stay there — switch back to see them."
+          action={<button type="button" onClick={() => { setEditingTrip(null); openForm(); }} className={buttonVariants({ variant: "outline", size: "md", className: "mt-2" })}>Save your first trip</button>}
         />
       )}
 
       {trips.length > 0 && shownTrips.length === 0 && (
-        <EmptyState title={`No saved trip matches “${query.trim()}”.`} />
+        <EmptyState
+          title={`No saved trip matches “${query.trim()}”.`}
+          action={<button type="button" onClick={() => { regionRef.current?.focus({ preventScroll: true }); setQuery(""); }} className={buttonVariants({ variant: "outline", size: "md", className: "mt-2" })}>Clear search</button>}
+        />
       )}
 
       {/* One panel of rows, like every other list, rather than a card per
@@ -235,6 +241,7 @@ export default function SavedTripsManager({
         </li>
       ))}
       </ul></Panel>}
+      </div>
     </div>
   );
 }

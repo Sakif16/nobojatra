@@ -11,8 +11,8 @@ Covers the five requests below. A sixth, exports, was dropped on 2026-11-29
 | D | Better loading, empty and error states | 1 |
 | E | Mobile-first polish and accessibility | 5, plus a checklist for every step |
 
-Written 2026-11-29 against `main` at `98e7102`. **Status: decisions
-agreed, not started.** No app code has changed.
+Written 2026-11-29 against `main` at `98e7102`. **Status: step 1
+is built and tested. The other steps haven't been started.**
 
 ## Summary
 
@@ -123,7 +123,26 @@ sending a few real route requests.
 
 ## Step 1: Loading, empty and error states (request D)
 
-### What's wrong now
+**Status (2026-11-29): built and tested.** All the problems below are fixed.
+`pnpm test` (258 tests, 16 of them new), lint, typecheck and the build pass.
+All 81 checks also pass in headless Chromium, using simulated failures and
+throwaway accounts that were deleted afterwards.
+
+- **Also fixed:**
+  - Screens no longer show the browser's own errors, such as "Failed to fetch".
+    This includes route search, saving trips, the assistant and photo search.
+  - History no longer says "0 saved plans" when loading fails.
+  - When fares fail to load, the map no longer says the trip has none.
+  - The chat button no longer covers the footer's estimates note.
+- **Added `lib/use-load.ts`:** this shared hook ties each result to its
+  request. Trip summary, fares, History and saved trips use it.
+- **Browser checks:** `scripts/browser-check/harness.mjs` explains how to run
+  them. It refuses to run on anything except localhost.
+- **Not tested:** real phones, a screen reader, or a real network failure.
+  Simulated failures in the assistant and photo search weren't run in the
+  browser.
+
+### What was wrong
 
 | Where | Problem |
 |---|---|

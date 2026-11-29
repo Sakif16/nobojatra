@@ -7,6 +7,7 @@ import { buttonVariants } from "@/components/ui/button";
 import Chip from "@/components/ui/chip";
 import Pill from "@/components/ui/pill";
 import { readJson } from "@/lib/read-json";
+import { getErrorMessage } from "@/lib/request-error";
 import { DEFAULT_STOP_DWELL_MINUTES } from "@/lib/trip-input";
 import { cn } from "@/lib/utils";
 import type { PlaceChoiceCard, ResolvedPlace, RideSummary, TripCard } from "@/lib/assistant/types";
@@ -66,7 +67,7 @@ function RideRow({ ride, card, onNavigate }: { ride: RideSummary; card: TripCard
       window.dispatchEvent(new Event("notifications:refresh"));
       setSave({ status: "saved", href: `/trip-summary?tripHistoryId=${data.tripHistoryId ?? card.tripHistoryId}` });
     } catch (error) {
-      setSave({ status: "error", message: error instanceof Error ? error.message : "Could not save this plan." });
+      setSave({ status: "error", message: getErrorMessage(error, "Could not save this plan.") });
     }
   }
 
@@ -129,7 +130,7 @@ export function TripResult({ card, pricedAt, onRoute, onRefresh, onPick, onNavig
       if (!response.ok || !data.success) throw new Error(data.message ?? "Could not save this trip.");
       setBookmark({ status: "saved" });
     } catch (error) {
-      setBookmark({ status: "error", message: error instanceof Error ? error.message : "Could not save this trip." });
+      setBookmark({ status: "error", message: getErrorMessage(error, "Could not save this trip.") });
     }
   }
 

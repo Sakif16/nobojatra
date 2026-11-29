@@ -29,6 +29,7 @@ import { describeAccessGap } from "@/lib/route-access";
 import { formatTripDateTime } from "@/lib/trip-time";
 import { canRequestTraffic, describeTrafficUnavailable } from "@/lib/feature-messages";
 import { readJson } from "@/lib/read-json";
+import { getErrorMessage } from "@/lib/request-error";
 import StatusMessage from "@/components/ui/status-message";
 import type { RestoredPlannerTrip } from "@/lib/planner-restore";
 
@@ -295,9 +296,7 @@ function Planner({
     } catch (trafficErr) {
       if (trafficRequestRef.current === requestId) {
         setTrafficError(
-          trafficErr instanceof Error
-            ? trafficErr.message
-            : "Live traffic is unavailable for this route."
+          getErrorMessage(trafficErr, "Live traffic is unavailable for this route.")
         );
       }
     } finally {
@@ -382,7 +381,7 @@ function Planner({
     } catch (err) {
       // A replaced search has nothing to report; its replacement owns the UI.
       if (search.signal.aborted) return;
-      setError(err instanceof Error ? err.message : "Failed to find routes");
+      setError(getErrorMessage(err, "Failed to find routes"));
     } finally {
       if (searchRef.current === search) {
         searchRef.current = null;

@@ -35,12 +35,12 @@ export default function Footer() {
             {productLinks.map((link) => <li key={link.href}><Link href={link.href} className="text-sm text-muted-foreground transition-colors hover:text-foreground">{link.label}</Link></li>)}
           </ul>
         </div>
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4 text-xs text-muted-foreground">
+        {/* The padding keeps both lines below clear of the chat button. */}
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4 pr-16 text-xs text-muted-foreground">
           <p>© {new Date().getFullYear()} {COMPANY.legalName}. {COMPANY.licence}</p>
           <p>Fares and travel times are estimates, not quotes.</p>
         </div>
-        {/* Required by HeiGIT's terms for routes and place suggestions. The
-            padding keeps it clear of the chat button. */}
+        {/* Required by HeiGIT's terms for routes and place suggestions. */}
         <p className="mt-2 pr-16 text-xs text-muted-foreground">
           Routes and place search: ©{" "}
           <a href="https://openrouteservice.org/" target="_blank" rel="noreferrer" className={creditLinkClassName}>openrouteservice</a>

@@ -1,17 +1,21 @@
 'use client'
 
 import { ArrowRight, CalendarClock, ChevronDown, ChevronRight, MapPin, X } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import Link from 'next/link'
+import { useMemo, useState } from 'react'
 import { COUNTRY_CONFIG, formatAmount, formatFare, type CountryCode } from '@/lib/country-config'
 import type { RecentTrip, TripHistoryActivityData } from '@/lib/trip-history'
+import { requestJson } from '@/lib/request-error'
 import { formatTripDateTime } from '@/lib/trip-time'
+import { useLoad } from '@/lib/use-load'
+import { buttonVariants } from '@/components/ui/button'
 import PageHeader from '@/components/ui/page-header'
 import PageContainer from '@/components/ui/page-container'
 import Panel from '@/components/ui/panel'
 import ListRow from '@/components/ui/list-row'
 import Chip from '@/components/ui/chip'
 import EmptyState from '@/components/ui/empty-state'
-import StatusMessage from '@/components/ui/status-message'
+import LoadError from '@/components/ui/load-error'
 import { SkeletonRows } from '@/components/ui/skeleton'
 
 interface HistoryVehicleOption {
@@ -49,6 +53,18 @@ interface HistorySummary {
   costCountry: CountryCode
   costTripCount: number
 }
+
+interface HistoryResponse {
+  trips?: HistoryTrip[]
+  summary?: HistorySummary | null
+  vehicles?: HistoryVehicleOption[]
+  truncated?: boolean
+  limit?: number
+}
+
+const LOAD_FALLBACK = 'Something went wrong while loading your saved plans. Please try again.'
+// One empty list, so nothing looks new on every render before the first load.
+const NO_VEHICLES: HistoryVehicleOption[] = []
 
 type Props = {
   activityData: TripHistoryActivityData
@@ -117,63 +133,43 @@ function ActivityRows({ trips }: { trips: RecentTrip[] }) {
 }
 
 export default function TripHistoryList({ activityData }: Props) {
-  const [trips, setTrips] = useState<HistoryTrip[]>([])
-  const [summary, setSummary] = useState<HistorySummary | null>(null)
-  const [vehicles, setVehicles] = useState<HistoryVehicleOption[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
   const [vehicleKey, setVehicleKey] = useState('')
   const [tab, setTab] = useState(SAVED_PLANS_TAB)
   const [searchPeriod, setSearchPeriod] = useState(LAST_SEVEN_DAYS_VIEW)
-  const [plansTruncated, setPlansTruncated] = useState<number | null>(null)
 
   const hasFilters = Boolean(from || to || vehicleKey)
   const showingConfirmedTrips = tab === SAVED_PLANS_TAB
 
-  useEffect(() => {
-    let active = true
+  const params = new URLSearchParams()
+  if (from) params.set('from', from)
+  if (to) params.set('to', to)
+  if (vehicleKey) {
+    const [provider, vehicleType] = vehicleKey.split('::')
+    if (provider) params.set('provider', provider)
+    if (vehicleType) params.set('vehicleType', vehicleType)
+  }
+  const query = params.toString()
 
-    const params = new URLSearchParams()
-    if (from) params.set('from', from)
-    if (to) params.set('to', to)
-    if (vehicleKey) {
-      const [provider, vehicleType] = vehicleKey.split('::')
-      if (provider) params.set('provider', provider)
-      if (vehicleType) params.set('vehicleType', vehicleType)
-    }
-
-    Promise.resolve()
-      .then(() => {
-        if (active) setLoading(true)
-      })
-      .then(() => fetch(`/api/trip-input/history?${params.toString()}`))
-      .then(async (r) => {
-        if (!r.ok) throw new Error('History lookup failed')
-        return r.json()
-      })
-      .then((d) => {
-        if (!active) return
-        if (!d?.success) throw new Error(d?.message ?? 'History lookup failed')
-        setTrips(Array.isArray(d.trips) ? d.trips : [])
-        setPlansTruncated(d.truncated ? (d.limit ?? null) : null)
-        setSummary(d.summary ?? null)
-        setVehicles(Array.isArray(d.vehicles) ? d.vehicles : [])
-        setError(null)
-        setLoading(false)
-      })
-      .catch(() => {
-        if (!active) return
-        setError('Could not load trip history. Please try again.')
-        setLoading(false)
-      })
-
-    return () => {
-      active = false
-    }
-  }, [from, to, vehicleKey])
+  // Everything below belongs to these filters. The totals used to stay up
+  // while new ones loaded, and above the error when that failed.
+  const { data, failure, loading, latest, retry, regionRef } = useLoad(
+    query,
+    (signal) => requestJson<HistoryResponse>(`/api/trip-input/history?${query}`, { signal, fallback: LOAD_FALLBACK }),
+    LOAD_FALLBACK,
+  )
+  const trips = data?.trips ?? []
+  const summary = data?.summary ?? null
+  const plansTruncated = data?.truncated ? (data.limit ?? null) : null
+  // The filter's own choices stay while its results load.
+  const vehicles = latest?.vehicles ?? NO_VEHICLES
+  const planCount = summary?.tripCount ?? trips.length
+  const plansSubtitle = loading
+    ? 'Loading saved plans…'
+    : failure
+      ? 'Your saved plans could not be shown.'
+      : `${planCount} saved plan${planCount === 1 ? '' : 's'}${hasFilters ? ' in these filters' : ''}`
 
   const vehicleOptions = useMemo(
     () =>
@@ -214,7 +210,7 @@ export default function TripHistoryList({ activityData }: Props) {
   return (
     <PageContainer>
         <div className="mb-6">
-          <PageHeader title="Trip history" back={{ href: '/', label: 'Back to planner' }} subtitle={showingConfirmedTrips ? (loading ? 'Loading saved plans…' : `${summary?.tripCount ?? trips.length} saved plan${(summary?.tripCount ?? trips.length) === 1 ? '' : 's'}${hasFilters ? ' in these filters' : ''}`) : `${selectedActivityTrips.length} route search${selectedActivityTrips.length === 1 ? '' : 'es'} in ${selectedActivityLabel}`} />
+          <PageHeader title="Trip history" back={{ href: '/', label: 'Back to planner' }} subtitle={showingConfirmedTrips ? plansSubtitle : `${selectedActivityTrips.length} route search${selectedActivityTrips.length === 1 ? '' : 'es'} in ${selectedActivityLabel}`} />
         </div>
 
         {/* Two views of the same history, switched like every other filter in
@@ -275,7 +271,7 @@ export default function TripHistoryList({ activityData }: Props) {
             {selectedActivityTrips.length > 0 ? (
               <ActivityRows trips={selectedActivityTrips} />
             ) : (
-              <EmptyState title={selectedActivityEmpty} />
+              <EmptyState title={selectedActivityEmpty} description="Routes you look up in the planner are listed here." action={<Link href="/" className={buttonVariants({ variant: 'outline', size: 'md', className: 'mt-2' })}>Plan a trip</Link>} />
             )}
           </>
         ) : (
@@ -328,6 +324,7 @@ export default function TripHistoryList({ activityData }: Props) {
           )}
         </Panel>
 
+        <div ref={regionRef} tabIndex={-1} className="outline-none">
         {plansTruncated !== null && (
           <p className="mb-6 rounded-xl border border-border bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
             Showing your latest {plansTruncated} saved plans. The figures below cover these
@@ -376,12 +373,14 @@ export default function TripHistoryList({ activityData }: Props) {
 
         {loading ? (
           <SkeletonRows label="Loading trip history…" />
-        ) : error ? (
-          <StatusMessage>{error}</StatusMessage>
+        ) : failure ? (
+          <LoadError failure={failure} title="Could not load your saved plans" onRetry={retry} />
         ) : trips.length === 0 ? (
-          <EmptyState title="No saved plans" description={hasFilters
-                ? 'No trips match these filters.'
-                : 'Save a plan from the fare results page and it will show up here.'} />
+          hasFilters ? (
+            <EmptyState title="No plans match these filters" description="Try other dates or another vehicle." action={<button type="button" onClick={() => { regionRef.current?.focus({ preventScroll: true }); clearFilters() }} className={buttonVariants({ variant: 'outline', size: 'md', className: 'mt-2' })}>Clear filters</button>} />
+          ) : (
+            <EmptyState title="No saved plans yet" description="Choose a ride on the fares page and save it, and the plan will be listed here." action={<Link href="/" className={buttonVariants({ size: 'md', className: 'mt-2' })}>Plan a trip</Link>} />
+          )
         ) : (
           <Panel padding="sm"><ul className="space-y-1">
             {trips.map((trip) => {
@@ -395,6 +394,7 @@ export default function TripHistoryList({ activityData }: Props) {
             })}
           </ul></Panel>
         )}
+        </div>
           </>
         )}
       </PageContainer>

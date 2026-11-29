@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
+import OfflineBar from "@/components/layout/OfflineBar";
 import { connection } from "next/server";
 import "./globals.css";
 import "leaflet/dist/leaflet.css";
@@ -51,6 +52,7 @@ export default async function RootLayout({
     <html lang="en" className={`${inter.variable} dark h-full antialiased`}>
       <body className={`${inter.className} min-h-screen flex flex-col bg-background`}>
         {children}
+        <OfflineBar />
       </body>
     </html>
   );

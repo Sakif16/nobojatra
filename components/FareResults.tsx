@@ -4,7 +4,7 @@ import { AlertTriangle, Cloud, CloudOff, CloudRain, TrafficCone } from 'lucide-r
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import dynamic from 'next/dynamic'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
   COUNTRY_CONFIG,
   DEFAULT_COUNTRY,
@@ -22,7 +22,9 @@ import {
   sortFareOptions,
   type FareSort,
 } from '@/lib/fare-sorting'
+import { requestJson, toRequestFailure } from '@/lib/request-error'
 import { ROUTE_COLORS, type LatLng, type RouteResult } from '@/lib/routing'
+import { useLoad } from '@/lib/use-load'
 import {
   FORECAST_ADVISORY,
   getWeatherReadingLabel,
@@ -38,6 +40,7 @@ import ListRow from '@/components/ui/list-row'
 import Panel from '@/components/ui/panel'
 import Pill from '@/components/ui/pill'
 import EmptyState from '@/components/ui/empty-state'
+import LoadError from '@/components/ui/load-error'
 import { SkeletonRows } from '@/components/ui/skeleton'
 
 const RouteMap = dynamic(() => import('@/components/map/RouteMap'), {
@@ -48,6 +51,11 @@ const RouteMap = dynamic(() => import('@/components/map/RouteMap'), {
     </div>
   ),
 })
+
+const LOAD_FALLBACK = 'Something went wrong while working out fares. Please try again.'
+const SAVE_FALLBACK = 'Could not save this plan. Please try again.'
+// One empty list, so an unloaded page doesn't look like new results each time.
+const NO_RESULTS: FareOption[] = []
 
 type WeatherBand = 'low' | 'moderate' | 'severe'
 
@@ -311,69 +319,35 @@ export default function FareResults({ tripHistoryId, routeId, initialSort = 'far
   /** "best" when arriving from an old ranked-options link. */
   initialSort?: FareSort
 }) {
-  // The trip's country, from the API rather than from context: this page
-  // prices a stored trip, which keeps the country it was planned in even after
-  // the user switches. Defaults until the response lands.
-  const [country, setCountry] = useState<CountryCode>(DEFAULT_COUNTRY)
-  const [results, setResults] = useState<FareOption[]>([])
-  const [trip, setTrip] = useState<FareTripSummary | null>(null)
-  const [map, setMap] = useState<FareMap | null>(null)
-  const [weather, setWeather] = useState<FareWeather | null>(null)
-  const features = useServerFeatures()
-  const [weatherUnavailable, setWeatherUnavailable] = useState(false)
-  const [timeZone, setTimeZone] = useState(COUNTRY_CONFIG[DEFAULT_COUNTRY].timeZone)
-  const [trafficUnavailable, setTrafficUnavailable] = useState(false)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [selected, setSelected] = useState<string | null>(null)
-  const [sort, setSort] = useState<FareSort>(initialSort)
-  const [scoringWeights, setScoringWeights] = useState<ScoringWeights | null>(null)
-  const [confirming, setConfirming] = useState(false)
-  const [confirmError, setConfirmError] = useState<string | null>(null)
-  const router = useRouter()
-
-  useEffect(() => {
-    let active = true
-
-    fetch('/api/fares', {
+  const { data, failure, loading, retry, regionRef } = useLoad(
+    JSON.stringify([tripHistoryId, routeId]),
+    (signal) => requestJson<FaresApiResponse>('/api/fares', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ tripHistoryId, routeId }),
-    })
-      .then(async (r) => {
-        if (!r.ok) throw new Error('Fare service returned an error')
-        return r.json() as Promise<FaresApiResponse>
-      })
-      .then((d) => {
-        if (!active) return
-        setCountry(d?.country ?? DEFAULT_COUNTRY)
-        setResults(Array.isArray(d?.results) ? d.results : [])
-        setTrip(d?.trip ?? null)
-        setMap(d?.map ?? null)
-        setWeather(d?.weather ?? null)
-        setWeatherUnavailable(Boolean(d?.weatherUnavailable))
-        setTimeZone(d?.timeZone ?? COUNTRY_CONFIG[d?.country ?? DEFAULT_COUNTRY].timeZone)
-        setTrafficUnavailable(Boolean(d?.trafficUnavailable))
-        setScoringWeights(d?.scoringWeights ?? null)
-        setError(null)
-        setLoading(false)
-      })
-      .catch(() => {
-        if (!active) return
-        setError('Could not load fare estimates. Please try again.')
-        setResults([])
-        setTrip(null)
-        setMap(null)
-        setWeather(null)
-        setWeatherUnavailable(false)
-        setTrafficUnavailable(false)
-        setLoading(false)
-      })
-
-    return () => {
-      active = false
-    }
-  }, [tripHistoryId, routeId])
+      signal,
+      fallback: LOAD_FALLBACK,
+    }),
+    LOAD_FALLBACK,
+  )
+  // The trip's country, from the API rather than from context: this page
+  // prices a stored trip, which keeps the country it was planned in even after
+  // the user switches. Defaults until the response lands.
+  const country = data?.country ?? DEFAULT_COUNTRY
+  const results = Array.isArray(data?.results) ? data.results : NO_RESULTS
+  const trip = data?.trip ?? null
+  const map = data?.map ?? null
+  const weather = data?.weather ?? null
+  const weatherUnavailable = Boolean(data?.weatherUnavailable)
+  const timeZone = data?.timeZone ?? COUNTRY_CONFIG[country].timeZone
+  const trafficUnavailable = Boolean(data?.trafficUnavailable)
+  const scoringWeights = data?.scoringWeights ?? null
+  const features = useServerFeatures()
+  const [selected, setSelected] = useState<string | null>(null)
+  const [sort, setSort] = useState<FareSort>(initialSort)
+  const [confirming, setConfirming] = useState(false)
+  const [confirmError, setConfirmError] = useState<string | null>(null)
+  const router = useRouter()
 
   // Trip history stores leg splits only for multi-stop trips, so a direct route
   // arrives with none — draw it as a single leg rather than an empty map.
@@ -429,7 +403,7 @@ export default function FareResults({ tripHistoryId, routeId, initialSort = 'far
     setConfirmError(null)
 
     try {
-      const res = await fetch('/api/trip-input/select', {
+      const saved = await requestJson<{ tripHistoryId: string }>('/api/trip-input/select', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -438,19 +412,13 @@ export default function FareResults({ tripHistoryId, routeId, initialSort = 'far
           provider: selectedOption.provider,
           vehicleType: selectedOption.vehicleType,
         }),
+        fallback: SAVE_FALLBACK,
       })
-      const data = await res.json()
-
-      if (!res.ok || !data?.success) {
-        setConfirmError(data?.message ?? 'Could not save this plan. Please try again.')
-        setConfirming(false)
-        return
-      }
 
       window.dispatchEvent(new Event('notifications:refresh'))
-      router.push(`/trip-summary?tripHistoryId=${data.tripHistoryId}`)
-    } catch {
-      setConfirmError('Could not save this plan. Please try again.')
+      router.push(`/trip-summary?tripHistoryId=${saved.tripHistoryId}`)
+    } catch (error) {
+      setConfirmError(toRequestFailure(error, SAVE_FALLBACK).message)
       setConfirming(false)
     }
   }
@@ -478,10 +446,11 @@ export default function FareResults({ tripHistoryId, routeId, initialSort = 'far
               <span>{describeTrafficUnavailable(country, features)} Fares include no traffic adjustment.</span>
             </p>}
           </div>
-          {loading ? <SkeletonRows label="Calculating fares…" /> : error ? (
-            <div role="alert"><EmptyState title="Could not load fares" description={error} /></div>
+          <div ref={regionRef} tabIndex={-1} className="flex flex-col gap-4 outline-none">
+          {loading ? <SkeletonRows label="Calculating fares…" /> : failure ? (
+            <LoadError failure={failure} title="Could not load fares" notFoundTitle="Trip or route not found" onRetry={retry} back={{ href: '/', label: 'Back to planner' }} />
           ) : results.length === 0 ? (
-            <EmptyState title="No fares available" description="We could not find any services for this trip." />
+            <EmptyState title="No fares available" description="We could not find any services for this trip. Try a different route or place." action={<Link href={`/?${new URLSearchParams({ tripHistoryId, routeId })}`} className={buttonVariants({ variant: 'outline', size: 'md', className: 'mt-2' })}>Change the trip</Link>} />
           ) : <>
             {weatherTitle && <details className={cn('rounded-xl border px-3 py-2.5', getWeatherClassName(weather, weatherUnavailable))}>
               <summary className="flex cursor-pointer list-none items-center gap-2 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
@@ -551,8 +520,9 @@ export default function FareResults({ tripHistoryId, routeId, initialSort = 'far
               </div>
             </section>}
           </>}
+          </div>
         </>}
-        map={canShowMap && map?.origin && map?.destination ? <RouteMap square choreographed country={country} origin={map.origin} destination={map.destination} stops={map.stops} routes={mapRoutes} activeRouteId={map.route.id} overlayReserve={selectedOption ? MAP_OVERLAY_RESERVE : null} /> : <div className="flex h-full items-center justify-center bg-muted text-sm text-muted-foreground">{loading ? 'Loading map…' : 'Map unavailable for this trip.'}</div>}
+        map={canShowMap && map?.origin && map?.destination ? <RouteMap square choreographed country={country} origin={map.origin} destination={map.destination} stops={map.stops} routes={mapRoutes} activeRouteId={map.route.id} overlayReserve={selectedOption ? MAP_OVERLAY_RESERVE : null} /> : <div className="flex h-full items-center justify-center bg-muted text-sm text-muted-foreground">{loading ? 'Loading map…' : failure ? 'The map could not be loaded.' : 'Map unavailable for this trip.'}</div>}
         overlay={selectedOption && <section aria-label="Selected fare details" className="planner-fade-up">
           <Panel className="bg-card/95 shadow-lg backdrop-blur">
             <h2 className="text-base font-semibold text-foreground">{selectedOption.displayName}</h2>

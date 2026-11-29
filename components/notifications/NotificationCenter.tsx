@@ -8,6 +8,10 @@ import {
   Info,
   X,
 } from "lucide-react";
+import { useRef } from "react";
+import LoadError from "@/components/ui/load-error";
+import { SkeletonRows } from "@/components/ui/skeleton";
+import type { RequestFailure } from "@/lib/request-error";
 import { cn } from "@/lib/utils";
 import type { AlertView } from "./types";
 import ListRow from "@/components/ui/list-row";
@@ -71,7 +75,9 @@ function AlertRow({
 export default function NotificationCenter({
   alerts,
   loading,
-  error,
+  loadFailure,
+  actionError,
+  onRetry,
   pendingIds,
   onDismiss,
   onSnooze,
@@ -82,7 +88,11 @@ export default function NotificationCenter({
 }: {
   alerts: AlertView[];
   loading: boolean;
-  error: string | null;
+  /** The list could not be loaded. Any older list is not shown beside it. */
+  loadFailure: RequestFailure | null;
+  /** Something done to the list failed. It is shown above the list. */
+  actionError: string | null;
+  onRetry: () => void;
   pendingIds: string[];
   onDismiss: (id: string) => void;
   onSnooze: (id: string) => void;
@@ -92,12 +102,22 @@ export default function NotificationCenter({
   loadingMore?: boolean;
   onLoadMore?: () => void;
 }) {
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const showList = !loading && !loadFailure;
+
+  // The button that was pressed is about to be replaced, so focus goes to
+  // what replaces it and stays in the panel.
+  function retry() {
+    bodyRef.current?.focus({ preventScroll: true });
+    onRetry();
+  }
+
   return (
     <div className="flex max-h-[70vh] w-[min(22rem,calc(100vw-2rem))] flex-col">
       <div className="flex items-center justify-between border-b border-border px-4 py-2.5">
         <h2 className="text-sm font-semibold text-foreground">Notifications</h2>
 
-        {alerts.length > 0 && (
+        {showList && alerts.length > 0 && (
           <button
             type="button"
             onClick={onDismissAll}
@@ -109,37 +129,33 @@ export default function NotificationCenter({
         )}
       </div>
 
-      {loading && (
-        <p className="px-4 py-6 text-center text-xs text-muted-foreground">
-          Loading notifications…
+      <div ref={bodyRef} tabIndex={-1} className="flex min-h-0 flex-col outline-none">
+      {loading && <div className="p-4"><SkeletonRows label="Loading notifications…" /></div>}
+
+      {!loading && loadFailure && (
+        <div className="overflow-y-auto p-4">
+          <LoadError failure={loadFailure} title="Could not load notifications" onRetry={retry} />
+        </div>
+      )}
+
+      {/* A line above the list, not a replacement: failing to load an older
+          page or dismiss one must not hide what is already shown. */}
+      {showList && actionError && (
+        <p role="alert" className="border-b border-border px-4 py-2 text-xs text-destructive">
+          {actionError}
         </p>
       )}
 
-      {/* With a list on screen an error is a line above it, not a replacement:
-          failing to load an older page must not hide what is already shown. */}
-      {error && !loading && (
-        <p
-          role="alert"
-          className={
-            alerts.length > 0
-              ? "border-b border-border px-4 py-2 text-xs text-destructive"
-              : "px-4 py-6 text-center text-xs text-destructive"
-          }
-        >
-          {error}
-        </p>
-      )}
-
-      {!loading && !error && alerts.length === 0 && (
+      {showList && alerts.length === 0 && (
         <div className="flex flex-col items-center gap-2 px-4 py-8 text-center">
           <Inbox className="size-5 text-muted-foreground" aria-hidden />
           <p className="text-xs text-muted-foreground">
-            You&apos;re all caught up.
+            You&apos;re all caught up. When you save a plan, its confirmation appears here.
           </p>
         </div>
       )}
 
-      {!loading && alerts.length > 0 && (
+      {showList && alerts.length > 0 && (
         <div className="overflow-y-auto">
           <ul>
             {alerts.map((alert) => (
@@ -169,6 +185,7 @@ export default function NotificationCenter({
           )}
         </div>
       )}
+      </div>
     </div>
   );
 }
