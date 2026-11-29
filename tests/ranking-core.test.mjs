@@ -320,7 +320,10 @@ test("rides ruled out for seats or weather are never compared", () => {
 // ── Words ──
 
 test("the stated rule matches the weights used, and says what was left out", () => {
-  const say = (rides, priority, traffic, basis = "weather") => text.describeRanking(rank(rides, priority, traffic).summary, basis);
+  const say = (rides, priority, traffic, basis = "weather") => {
+    const { summary } = rank(rides, priority, traffic);
+    return [text.describeRanking(summary), text.describeRankingDetails(summary, basis)].filter(Boolean).join(" ");
+  };
 
   const usual = say(SAMPLE, "time", false);
   assert.match(usual, /^No live traffic, so time isn't compared\. Ranked 50% cost and 50% comfort\./);
@@ -338,7 +341,11 @@ test("the stated rule matches the weights used, and says what was left out", () 
 
   const level = say([ride("A", 100), ride("B", 100)], "cost", false);
   assert.match(level, /Nothing tells these rides apart, so they aren't ranked/);
-  assert.doesNotMatch(level, /Ranked \d/);
+  assert.doesNotMatch(level, /Ranked \d|Profile|risk/i);
+
+  // What decides the order is in the short part, which is always on screen.
+  const short = text.describeRanking(rank(SAMPLE, "time").summary);
+  assert.equal(short, "No live traffic, so time isn't compared. Ranked 50% cost and 50% comfort.");
 });
 
 test("the percentages shown always add up to 100", () => {
@@ -421,9 +428,10 @@ test("the rules can run in the browser, and the fares page uses them", () => {
   }
 
   const screen = read("components/FareResults.tsx");
-  assert.match(screen, /describeRanking\(rankingSummary, rankingBasis\)/);
-  assert.match(screen, /describeCloseCall\(rankedRides, rankingSummary, formatMoney\)/);
-  assert.match(screen, /explainRide\(ride, rankedRides, rankingSummary, formatMoney\)/);
+  assert.match(screen, /describeRanking\(shownSummary, /);
+  assert.match(screen, /describeRankingDetails\(shownSummary, rankingBasis, /);
+  assert.match(screen, /describeCloseCall\(rankedRides, shownSummary, formatMoney\)/);
+  assert.match(screen, /explainRide\(ride, rankedRides, shownSummary, formatMoney, \{ isFiltered \}\)/);
   // A close call never gets the winner's badge.
   assert.match(screen, /ranking\?\.closeCall \? <Pill>Close call<\/Pill> : showRanking && v\.ranking\?\.rank === 1/);
 });

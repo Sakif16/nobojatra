@@ -11,8 +11,8 @@ Covers the five requests below. A sixth, exports, was dropped on 2026-11-29
 | D | Better loading, empty and error states | 1 |
 | E | Mobile-first polish and accessibility | 5, plus a checklist for every step |
 
-Written 2026-11-29 against `main` at `98e7102`. **Status: steps 1
-and 2a are built and tested. The other steps haven't been started.**
+Written 2026-11-29 against `main` at `98e7102`. **Status: steps 1,
+2a and 2b are built and tested. The other steps haven't been started.**
 
 ## Summary
 
@@ -281,6 +281,34 @@ only where a rule is meant to change. Also check that the assistant and fares
 page give the same top ride before filters are applied.
 
 ### 2b. Ride filters and priority
+
+**Status (2026-11-29): built and tested.** `pnpm test` (294 tests, 15 of them
+new), lint, typecheck and the build pass. All 47 new checks pass in headless
+Chromium, and so do the 81 from step 1 and the 34 from 2a. **Changing filters,
+the order or the priority made no `/api/fares` requests**, on the page or in
+the phone panel.
+
+- **Same ranking as the server:** `lib/fare-ranking.ts` ranks the shown rides
+  again in the browser, using the rules from 2a. With nothing hidden, tests
+  confirm that it gives exactly the server's result.
+- **"Shown" labels:** when filters hide rides, labels say they only compare the
+  rides shown, such as "Lowest estimated fare shown". Otherwise, a ride could
+  be called the lowest when a hidden one costs less.
+- **Page address:** it's replaced, not added to the browser's history, so Back
+  leaves the page instead of undoing one filter at a time. Each change starts
+  from the latest address, so two quick clicks both count.
+- **Filters with no effect** are ignored and not counted. One that hides every
+  ride stays on screen so it can be turned off.
+- **While saving:** filters, order and priority are turned off.
+- **Fare limits:** these are rounded, and each one keeps a different number of
+  rides.
+- **Ranking explanation:** the rides compared, weights and any fare overlap
+  stay on screen. The notes on risk, comfort ratings and what sets the weights
+  are under "How this works". Before that change, the controls and text pushed
+  every ride off the first screen at 1440×900.
+- **Simulated:** weather cautions and failed saves. The real weather had no
+  cautions. Filters were tested live only with a Bangladesh trip.
+- **Not tested:** real phones or a screen reader.
 
 All of this happens in the browser, with **no new fare, weather or traffic
 calls**:
