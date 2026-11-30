@@ -2,12 +2,14 @@
 
 import { Bell, Pause, Play, Trash2 } from "lucide-react";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useServerFeatures } from "@/components/features/FeatureProvider";
 import { buttonVariants } from "@/components/ui/button";
 import Chip from "@/components/ui/chip";
 import { fieldClassName } from "@/components/ui/field-styles";
 import LoadError from "@/components/ui/load-error";
 import { SkeletonRows } from "@/components/ui/skeleton";
 import StatusMessage from "@/components/ui/status-message";
+import { WEATHER_NOT_SET_UP_MESSAGE } from "@/lib/env";
 import {
   DEFAULT_LEAD_MINUTES,
   formatMinutes,
@@ -106,15 +108,18 @@ function Fields({ kind, targetId, timeZone, departureAt, reminder, focusPanel }:
   focusPanel: () => void;
 }) {
   const { setReminder } = useReminders();
+  const { weather: weatherAvailable } = useServerFeatures();
   const now = useNow();
   const [days, setDays] = useState<number[]>(reminder?.weekly?.days ?? []);
   const [time, setTime] = useState(reminder?.weekly?.time ?? "");
   const [chosenLead, setChosenLead] = useState<LeadMinutes | null>(reminder?.leadMinutes ?? null);
+  const [weatherNote, setWeatherNote] = useState(reminder?.weatherNote ?? false);
   const [pending, setPending] = useState(false);
   const [status, setStatus] = useState<{ tone: "success" | "error"; message: string } | null>(null);
   const timeId = useId();
   const leadId = useId();
   const hintId = useId();
+  const weatherHintId = useId();
 
   const departure = departureAt ? new Date(departureAt) : null;
   const usable: readonly LeadMinutes[] = departure && now ? getUsableLeads(departure, now) : LEAD_MINUTES;
@@ -169,7 +174,7 @@ function Fields({ kind, targetId, timeZone, departureAt, reminder, focusPanel }:
       return;
     }
 
-    const choices = { leadMinutes: lead, ...(choice?.ok ? choice.value : {}) };
+    const choices = { leadMinutes: lead, weatherNote, ...(choice?.ok ? choice.value : {}) };
 
     if (!reminder) void send("POST", { kind, targetId, ...choices }, "Reminder saved.");
     // Saving a paused reminder keeps it paused. A finished one starts again.
@@ -237,6 +242,26 @@ function Fields({ kind, targetId, timeZone, departureAt, reminder, focusPanel }:
             </option>
           ))}
         </select>
+      </div>
+
+      <div>
+        <label className="flex min-h-11 w-fit cursor-pointer items-center gap-3 text-sm font-medium text-foreground has-disabled:cursor-not-allowed has-disabled:opacity-60">
+          <input
+            type="checkbox"
+            checked={weatherNote}
+            // Where weather isn't set up, it can still be turned off.
+            disabled={!weatherAvailable && !weatherNote}
+            onChange={(event) => change(() => setWeatherNote(event.target.checked))}
+            aria-describedby={weatherHintId}
+            className="size-5 shrink-0 accent-primary outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+          />
+          Add a weather note
+        </label>
+        <p id={weatherHintId} className="text-xs text-muted-foreground">
+          {weatherAvailable
+            ? "Checked once, after the reminder appears. It mentions rain or snow, strong wind and low visibility near your start. No note doesn't mean good weather: the check can fail or reach its daily limit."
+            : WEATHER_NOT_SET_UP_MESSAGE}
+        </p>
       </div>
 
       <p className="text-xs text-foreground">

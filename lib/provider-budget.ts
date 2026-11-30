@@ -28,6 +28,9 @@ export const PROVIDER_DAILY_BUDGETS = {
   tomtom_routing: 2000,
   tomtom_tiles: 20000,
   openweather: 800,
+  // Weather notes on reminders. Each call also counts towards openweather,
+  // so this is the most of that allowance they can use.
+  weather_notes: 100,
   pathao: 1000,
   // Model calls for the trip assistant, which are paid per token. 400 calls
   // is about 240 assistant messages; at the rate measured with glm-5.3-flash
@@ -79,8 +82,15 @@ async function addUsage(provider: Provider, day: string, calls: number) {
  * ProviderBudgetError instead if they would exceed today's allowance.
  *
  * Call it immediately before the request, not for cache hits.
+ *
+ * `required` is for optional extras: if the call can't be counted, this
+ * throws, so it isn't made.
  */
-export async function spendProviderBudget(provider: Provider, calls = 1) {
+export async function spendProviderBudget(
+  provider: Provider,
+  calls = 1,
+  { required = false }: { required?: boolean } = {},
+) {
   const budget = getDailyBudget(provider);
   const day = new Date().toISOString().slice(0, 10);
   let used: number;
@@ -96,6 +106,8 @@ export async function spendProviderBudget(provider: Provider, calls = 1) {
       used = await addUsage(provider, day, calls);
     }
   } catch (error) {
+    if (required) throw error;
+
     // The budget is a guard, not a dependency: if the counter cannot be read
     // the call goes ahead, as it would have before the guard existed.
     console.warn(`Provider budget check failed for ${provider}:`, error);

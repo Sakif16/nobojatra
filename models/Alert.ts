@@ -69,6 +69,22 @@ const AlertSchema = new Schema(
       type: Schema.Types.ObjectId,
       default: undefined,
     },
+    // Only on reminders with a weather note turned on. "pending" until its one
+    // check is claimed (see lib/reminder-weather.ts), and only until the trip
+    // leaves.
+    weatherCheck: {
+      type: String,
+      enum: ["pending", "done"],
+      default: undefined,
+    },
+    departureAt: {
+      type: Date,
+      default: undefined,
+    },
+    weatherNote: {
+      type: String,
+      default: undefined,
+    },
   },
   {
     timestamps: true,

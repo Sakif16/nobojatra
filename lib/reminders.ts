@@ -65,6 +65,7 @@ type StoredReminder = {
   targetId: unknown;
   leadMinutes: LeadMinutes;
   weekly?: WeeklyDeparture | null;
+  weatherNote?: unknown;
   enabled: boolean;
   nextDepartureAt?: Date | null;
   nextRunAt?: Date | null;
@@ -83,6 +84,7 @@ function serializeReminder(record: StoredReminder): ReminderView {
     weekly: record.weekly
       ? { days: [...record.weekly.days], time: record.weekly.time, timeZone: record.weekly.timeZone }
       : null,
+    weatherNote: record.weatherNote === true,
     enabled: record.enabled,
     nextDepartureAt: toIso(record.nextDepartureAt),
     nextRunAt: toIso(record.nextRunAt),
@@ -197,14 +199,20 @@ function countActive(userId: string, now: Date) {
 
 export async function createReminder(
   userId: string,
-  input: { kind: ReminderKind; targetId: string; leadMinutes: LeadMinutes; weekly: WeeklyChoice | null },
+  input: {
+    kind: ReminderKind;
+    targetId: string;
+    leadMinutes: LeadMinutes;
+    weekly: WeeklyChoice | null;
+    weatherNote?: boolean;
+  },
   now: Date = new Date(),
 ): Promise<ReminderView> {
   await dbConnect();
   // One reminder per trip depends on its index, so wait until that exists.
   await TripReminder.init();
 
-  const { kind, targetId, leadMinutes } = input;
+  const { kind, targetId, leadMinutes, weatherNote = false } = input;
   const target = await findTarget(userId, kind, targetId);
   if (!target) throw new ReminderError(404, "Trip was not found.");
 
@@ -214,7 +222,7 @@ export async function createReminder(
   let record: StoredReminder;
 
   try {
-    record = (await TripReminder.create({ userId, kind, targetId, leadMinutes, ...timing })) as StoredReminder;
+    record = (await TripReminder.create({ userId, kind, targetId, leadMinutes, weatherNote, ...timing })) as StoredReminder;
   } catch (error) {
     if ((error as { code?: unknown } | null)?.code === 11000) {
       throw new ReminderError(409, "This trip already has a reminder. Reload to change it.");
@@ -235,6 +243,7 @@ export async function createReminder(
 export type ReminderPatch = {
   leadMinutes?: LeadMinutes;
   weekly?: WeeklyChoice;
+  weatherNote?: boolean;
   enabled?: boolean;
   /** The revision the caller last saw. */
   expectedRevision?: number;
@@ -281,7 +290,14 @@ export async function updateReminder(
   const updated = (await TripReminder.findOneAndUpdate(
     { _id: reminderId, userId, revision: current.revision },
     {
-      $set: { ...changes, enabled, leadMinutes, leaseToken: null, leaseUntil: null },
+      $set: {
+        ...changes,
+        ...(patch.weatherNote === undefined ? {} : { weatherNote: patch.weatherNote }),
+        enabled,
+        leadMinutes,
+        leaseToken: null,
+        leaseUntil: null,
+      },
       $inc: { revision: 1 },
     },
     { returnDocument: "after" },
@@ -404,6 +420,9 @@ async function sendReminder(
       title: `Leave in ${formatTimeLeft(departureAt, clock())}`,
       // "12 minutes" goes out of date, so the time itself comes first.
       message: `Departs ${formatTripDateTime(departureAt, target.timeZone)} in ${target.countryLabel}. ${target.name ? `${target.name}: ` : ""}${route}`,
+      // Only a mark. The page asks for the check afterwards, so this never
+      // waits for a provider (see lib/reminder-weather.ts).
+      weatherFor: reminder.weatherNote === true ? departureAt : null,
     });
   }
 

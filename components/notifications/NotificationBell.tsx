@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   Bell,
   BellRing,
+  CloudRain,
   X,
 } from "lucide-react";
 import Link from "next/link";
@@ -46,6 +47,7 @@ type ListResponse = {
   unreadCount?: number;
 };
 type MutationResponse = { unreadCount?: number };
+type WeatherResponse = { alert?: AlertView };
 
 type LoadAlertsOptions = {
   silent?: boolean;
@@ -74,9 +76,11 @@ function ToastIcon({ alert }: { alert: AlertView }) {
 
 function NotificationToast({
   alert,
+  weatherNote,
   onClose,
 }: {
   alert: AlertView;
+  weatherNote: string | null;
   onClose: (id: string) => void;
 }) {
   return (
@@ -94,6 +98,12 @@ function NotificationToast({
         <p className={cn("mt-0.5 text-xs text-muted-foreground", !alert.href && "line-clamp-2")}>
           {alert.message}
         </p>
+        {weatherNote && (
+          <p className="mt-1 flex items-start gap-1.5 text-xs text-foreground">
+            <CloudRain className="mt-0.5 size-3.5 shrink-0 text-primary" aria-hidden />
+            <span>{weatherNote}</span>
+          </p>
+        )}
         {alert.href && (
           <Link
             href={alert.href}
@@ -121,6 +131,9 @@ export default function NotificationBell() {
   const [unreadCount, setUnreadCount] = useState(0);
   const [alerts, setAlerts] = useState<AlertView[]>([]);
   const [toasts, setToasts] = useState<AlertView[]>([]);
+  // Kept apart from the lists, so a list that was already on its way when a
+  // note arrived can't remove it.
+  const [weatherNotes, setWeatherNotes] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   // A failed load and a failed action are separate: one offers to load again,
   // the other leaves the list as it is.
@@ -141,6 +154,7 @@ export default function NotificationBell() {
   const latestIdRef = useRef<string | null>(null);
   const countInitializedRef = useRef(false);
   const surfacedAlertIdsRef = useRef<Set<string>>(new Set());
+  const weatherAskedRef = useRef<Set<string>>(new Set());
   const toastTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
 
   const setUnreadCountValue = useCallback((count: number) => {
@@ -164,6 +178,29 @@ export default function NotificationBell() {
     },
     [removeToast],
   );
+
+  /**
+   * Asks for a reminder's weather check, once it is on its way to the screen.
+   * Nothing waits for it, and if it fails the reminder just has no note. The
+   * server makes sure each reminder has one check, whatever any tab asks.
+   */
+  const addWeather = useCallback(async (alert: AlertView) => {
+    if (!alert.weatherPending || weatherAskedRef.current.has(alert.id)) return;
+    weatherAskedRef.current.add(alert.id);
+
+    try {
+      const { alert: checked } = await requestJson<WeatherResponse>(`/api/alerts/${alert.id}/weather`, {
+        method: "POST",
+        fallback: "Could not check the weather.",
+      });
+      const note = checked?.weatherNote;
+      if (note) setWeatherNotes((current) => ({ ...current, [alert.id]: note }));
+    } catch {
+      // It is an extra. The reminder is already there.
+    }
+  }, []);
+
+  const getWeatherNote = (alert: AlertView) => alert.weatherNote ?? weatherNotes[alert.id] ?? null;
 
   const loadAlerts = useCallback(
     async ({ silent = false, surfaceLatest = false }: LoadAlertsOptions = {}) => {
@@ -212,6 +249,8 @@ export default function NotificationBell() {
           );
           if (newest) showToast(newest);
         }
+
+        for (const alert of nextAlerts) void addWeather(alert);
       } catch (err) {
         if (!silent && sequence === loadSequenceRef.current) {
           setLoadFailure(toRequestFailure(err, LOAD_FALLBACK));
@@ -220,7 +259,7 @@ export default function NotificationBell() {
         if (!silent && sequence === loadSequenceRef.current) setLoading(false);
       }
     },
-    [setUnreadCountValue, showToast],
+    [addWeather, setUnreadCountValue, showToast],
   );
 
   const refreshCount = useCallback(async () => {
@@ -393,7 +432,7 @@ export default function NotificationBell() {
           className="pointer-events-none fixed top-24 right-4 z-[70] flex w-[calc(100vw-2rem)] max-w-sm flex-col gap-2 sm:right-6"
         >
           {toasts.map((alert) => (
-            <NotificationToast key={alert.id} alert={alert} onClose={removeToast} />
+            <NotificationToast key={alert.id} alert={alert} weatherNote={getWeatherNote(alert)} onClose={removeToast} />
           ))}
         </div>
       )}
@@ -425,6 +464,7 @@ export default function NotificationBell() {
               <Panel padding="none" className="overflow-hidden bg-popover text-popover-foreground">
               <NotificationCenter
                 alerts={alerts}
+                getWeatherNote={getWeatherNote}
                 loading={loading}
                 loadFailure={loadFailure}
                 actionError={actionError}

@@ -15,7 +15,7 @@ async function handleGet(req: NextRequest) {
   return reminderJson({ reminders: await listReminders(session.user.id) });
 }
 
-// POST /api/reminders  { kind, targetId, leadMinutes, days?, time? }
+// POST /api/reminders  { kind, targetId, leadMinutes, days?, time?, weatherNote? }
 //
 // Days and a time are for saved trips. The owner, the time zone, the
 // departure and the next run are worked out here. Any sent are ignored.
@@ -27,12 +27,16 @@ async function handlePost(req: NextRequest) {
   const parsed = await readJsonObject(req);
   if (!parsed.ok) return reminderFailure(parsed.message, 400);
 
-  const { kind, targetId, leadMinutes, days, time } = parsed.body;
+  const { kind, targetId, leadMinutes, days, time, weatherNote } = parsed.body;
 
   if (!isReminderKind(kind) || typeof targetId !== "string") {
     return reminderFailure("Choose a trip.", 400);
   }
   if (!isLeadMinutes(leadMinutes)) return reminderFailure("Choose when to be reminded.", 400);
+
+  if (weatherNote !== undefined && typeof weatherNote !== "boolean") {
+    return reminderFailure("weatherNote must be true or false.", 400);
+  }
 
   const weekly = kind === "saved" ? parseWeeklyChoice(days, time) : null;
   if (weekly && !weekly.ok) return reminderFailure(weekly.message, 400);
@@ -43,6 +47,7 @@ async function handlePost(req: NextRequest) {
       targetId,
       leadMinutes,
       weekly: weekly?.ok ? weekly.value : null,
+      weatherNote,
     });
 
     return reminderJson({ reminder }, 201);

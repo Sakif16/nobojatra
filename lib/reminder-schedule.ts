@@ -36,6 +36,8 @@ export type ReminderView = {
   targetId: string;
   leadMinutes: LeadMinutes;
   weekly: WeeklyDeparture | null;
+  /** Whether to add a weather note. */
+  weatherNote: boolean;
   enabled: boolean;
   nextDepartureAt: string | null;
   nextRunAt: string | null;
