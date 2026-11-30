@@ -259,7 +259,11 @@ test("a notification carries what it says and when, and nothing about a conditio
     "severity",
     "snoozedUntil",
     "title",
+    "weatherNote",
+    "weatherPending",
   ]);
+  // Nor is the weather ever checked for one that isn't a reminder.
+  assert.deepEqual([notification.weatherNote, notification.weatherPending], [null, false]);
   // Only a reminder links to a trip.
   assert.equal(notification.href, null);
   assert.deepEqual(Object.keys(written[0].update.$setOnInsert).sort(), ["message", "severity", "title"]);

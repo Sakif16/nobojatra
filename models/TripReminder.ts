@@ -35,6 +35,8 @@ const TripReminderSchema = new Schema(
       ),
       default: null,
     },
+    /** Whether to check the weather once, after it is sent. Absent on older ones, which don't. */
+    weatherNote: { type: Boolean, default: false },
     enabled: { type: Boolean, default: true },
     nextDepartureAt: { type: Date, default: null },
     nextRunAt: { type: Date, default: null },

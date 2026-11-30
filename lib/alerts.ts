@@ -49,6 +49,10 @@ export type AlertView = {
   createdAt: string;
   /** Opens the trip a reminder is for. Null for other notifications. */
   href: string | null;
+  /** What the weather check found. Null if nothing stood out, or there wasn't one. */
+  weatherNote: string | null;
+  /** The page should ask for this reminder's weather check. */
+  weatherPending: boolean;
 };
 
 type StoredAlert = {
@@ -61,6 +65,9 @@ type StoredAlert = {
   createdAt?: Date;
   kind?: unknown;
   targetId?: unknown;
+  weatherCheck?: unknown;
+  departureAt?: Date | null;
+  weatherNote?: unknown;
 };
 
 /** Only these kinds of link exist. Anything else has none. */
@@ -77,7 +84,7 @@ function toIso(value: Date | null | undefined) {
   return value ? new Date(value).toISOString() : null;
 }
 
-export function serializeAlert(record: StoredAlert): AlertView {
+export function serializeAlert(record: StoredAlert, now: Date = new Date()): AlertView {
   return {
     id: String(record._id),
     title: record.title,
@@ -87,6 +94,12 @@ export function serializeAlert(record: StoredAlert): AlertView {
     snoozedUntil: toIso(record.snoozedUntil),
     createdAt: toIso(record.createdAt) ?? new Date(0).toISOString(),
     href: getHref(record.kind, record.targetId),
+    weatherNote: typeof record.weatherNote === "string" ? record.weatherNote : null,
+    weatherPending:
+      record.weatherCheck === "pending" &&
+      !record.readAt &&
+      !!record.departureAt &&
+      new Date(record.departureAt) > now,
   };
 }
 
@@ -154,7 +167,7 @@ export async function listAlerts(
   const last = page[page.length - 1];
 
   return {
-    alerts: page.map(serializeAlert),
+    alerts: page.map((record) => serializeAlert(record, now)),
     hasMore,
     nextCursor: hasMore && last ? formatCursor(last) : null,
     unreadCount: await Alert.countDocuments({ userId, ...visibleAlertFilter(now) }),
@@ -240,6 +253,7 @@ async function insertOnce(
 export async function createReminderAlert({
   userId,
   dedupeKey,
+  weatherFor,
   ...fields
 }: {
   userId: string;
@@ -248,10 +262,16 @@ export async function createReminderAlert({
   targetId: string;
   title: string;
   message: string;
+  /** The departure to check the weather for. Null if that is off. */
+  weatherFor: Date | null;
 }): Promise<string | null> {
   await dbConnect();
 
-  const alert = await insertOnce(userId, dedupeKey, { ...fields, severity: "info" });
+  const alert = await insertOnce(userId, dedupeKey, {
+    ...fields,
+    severity: "info",
+    ...(weatherFor ? { weatherCheck: "pending", departureAt: weatherFor } : {}),
+  });
   return alert ? String(alert._id) : null;
 }
 
@@ -259,6 +279,47 @@ export async function createReminderAlert({
 export async function withdrawReminderAlert(userId: string, alertId: string) {
   await dbConnect();
   await Alert.deleteOne({ _id: alertId, userId });
+}
+
+export type WeatherCheck = { kind: "scheduled" | "saved"; targetId: string; departureAt: Date };
+
+/**
+ * Takes a reminder's one weather check. Null if it has been taken, isn't
+ * wanted, or is too late. It is one update, so only one request can have it.
+ */
+export async function claimWeatherCheck(
+  userId: string,
+  alertId: string,
+  now: Date,
+): Promise<WeatherCheck | null> {
+  if (!Types.ObjectId.isValid(alertId)) return null;
+
+  await dbConnect();
+
+  const alert = (await Alert.findOneAndUpdate(
+    { _id: alertId, userId, readAt: null, weatherCheck: "pending", departureAt: { $gt: now } },
+    { $set: { weatherCheck: "done" } },
+    { returnDocument: "after" },
+  ).lean()) as StoredAlert | null;
+
+  return alert?.departureAt && (alert.kind === "scheduled" || alert.kind === "saved")
+    ? { kind: alert.kind, targetId: String(alert.targetId), departureAt: new Date(alert.departureAt) }
+    : null;
+}
+
+/** Never creates one, so it can't bring back a notification that was deleted. */
+export async function setWeatherNote(userId: string, alertId: string, weatherNote: string) {
+  await dbConnect();
+  await Alert.updateOne({ _id: alertId, userId, weatherCheck: "done" }, { $set: { weatherNote } });
+}
+
+export async function getAlert(userId: string, alertId: string): Promise<AlertView | null> {
+  if (!Types.ObjectId.isValid(alertId)) return null;
+
+  await dbConnect();
+
+  const alert = (await Alert.findOne({ _id: alertId, userId }).lean()) as StoredAlert | null;
+  return alert ? serializeAlert(alert) : null;
 }
 
 export type CreateTripConfirmedAlertInput = {

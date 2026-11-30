@@ -10,7 +10,8 @@ type RouteContext = { params: Promise<{ reminderId: string }> };
 
 const notFound = () => reminderFailure("Reminder not found.", 404);
 
-// PATCH /api/reminders/:id  { leadMinutes?, days?, time?, enabled?, expectedRevision? }
+// PATCH /api/reminders/:id  { leadMinutes?, days?, time?, weatherNote?, enabled?,
+//   expectedRevision? }
 //
 // Changes, pauses or resumes a reminder. Days and a time go together.
 async function handlePatch(req: NextRequest, { params }: RouteContext) {
@@ -21,7 +22,7 @@ async function handlePatch(req: NextRequest, { params }: RouteContext) {
   const parsed = await readJsonObject(req);
   if (!parsed.ok) return reminderFailure(parsed.message, 400);
 
-  const { leadMinutes, days, time, enabled, expectedRevision } = parsed.body;
+  const { leadMinutes, days, time, weatherNote, enabled, expectedRevision } = parsed.body;
   const patch: ReminderPatch = {};
 
   if (leadMinutes !== undefined) {
@@ -32,6 +33,10 @@ async function handlePatch(req: NextRequest, { params }: RouteContext) {
     const weekly = parseWeeklyChoice(days, time);
     if (!weekly.ok) return reminderFailure(weekly.message, 400);
     patch.weekly = weekly.value;
+  }
+  if (weatherNote !== undefined) {
+    if (typeof weatherNote !== "boolean") return reminderFailure("weatherNote must be true or false.", 400);
+    patch.weatherNote = weatherNote;
   }
   if (enabled !== undefined) {
     if (typeof enabled !== "boolean") return reminderFailure("enabled must be true or false.", 400);

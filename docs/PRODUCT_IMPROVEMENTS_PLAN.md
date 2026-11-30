@@ -13,8 +13,8 @@ Covers the five requests below. A sixth, exports, was dropped on 2026-11-29
 
 Written 2026-11-29 against `main` at `98e7102`. **Status: steps 1,
 2 (2a, 2b and 2c) and 3 are built and tested. 4a is built, but importing its
-files into calendar apps hasn't been tested. 4b is built and tested. 4c and 4d
-are on hold, and step 5 hasn't been started.**
+files into calendar apps hasn't been tested. 4b and 4d are built and tested.
+4c is on hold, and step 5 hasn't been started.**
 
 ## Summary
 
@@ -24,8 +24,9 @@ are on hold, and step 5 hasn't been started.**
 - **No new provider or runtime package is needed** for steps 1–3, or for
   calendar and in-app reminders (4a, 4b). Step 5 adds one development-only
   testing tool.
-- **4c and 4d are on hold.** Both need something outside the app to run
-  reminders while it's closed, and D4 puts that off.
+- **4c is on hold.** It needs something outside the app to run reminders
+  while it's closed, and D4 puts that off. 4d was first tied to 4c, but was
+  built without it on 2026-11-30.
 - **Each step is its own branch and pull request**, can go live on its own,
   and passes `pnpm test`, `pnpm lint`, `pnpm exec tsc --noEmit` and
   `pnpm build`.
@@ -42,7 +43,7 @@ are on hold, and step 5 hasn't been started.**
 | 4a | Add to calendar | Small | – |
 | 4b | In-app reminders | Large | 1 |
 | 4c | Running reminders while the app is closed, with optional email. **On hold** | Medium | 4b and a hosting choice |
-| 4d | Weather note on reminders. **Approved, waiting for 4c's scheduler** | Small | 4b and the scheduler from 4c, but not email |
+| 4d | Weather note on reminders | Small | 4b |
 | 5 | Mobile and accessibility pass | Medium | 1–3, 4a and 4b, for the final check |
 
 ## Decisions
@@ -55,7 +56,7 @@ Agreed on 2026-11-29.
 | D2 | Should the monthly summary describe plans or journeys taken? | **Planned trips only.** The app doesn't know whether a trip happened |
 | D3 | Which export formats? | **None.** Exports were dropped: no CSV, printable summary or PDF. "Add to calendar" (4a) stays, because it's a reminder |
 | D4 | Should reminders be sent when the app is closed? | **Not for now.** Build 4a and 4b. 4c stays on hold until there is a hosting choice |
-| D5 | Should there be alerts for weather, traffic or fares? | **Only a weather note on reminders (4d).** No traffic or fare alerts. It needs 4c's scheduler, so it waits for D4 to be revisited |
+| D5 | Should there be alerts for weather, traffic or fares? | **Only a weather note on reminders (4d).** No traffic or fare alerts. Changed on 2026-11-30: build it **without** 4c's scheduler. Notification checks still never call a provider |
 | D6 | How should phone navigation work? | Keep the top bar, show that it scrolls, and scroll the current link into view |
 
 ## What the review found
@@ -745,8 +746,8 @@ because "12 minutes" goes out of date.
 
 ### 4c. Running reminders while the app is closed (on hold)
 
-**Don't build this yet (D4).** It has two parts: a scheduler, which 4d also
-needs, and optional email. The notes below are for when D4 is revisited. The
+**Don't build this yet (D4).** It has two parts: a scheduler and optional
+email. The notes below are for when D4 is revisited. The
 scheduler can be approved without email.
 
 An open browser can't run reminders while the app is closed, so something
@@ -801,20 +802,66 @@ links, and unverified addresses. A 48-hour trial with the app closed must
 measure delivery times and Render hours **before** people are offered this
 option. Send test emails only to an address the owner approves.
 
-### 4d. Weather note (approved, waiting for the scheduler)
+### 4d. Weather note
 
-**Approved (D5), but don't build it until the scheduler in 4c is approved and
-working.** It doesn't need email. Don't run it from notification checks
-instead: those must never call a provider.
+**Status (2026-11-30): built and tested, without 4c.** `pnpm test` (411 tests,
+17 of them new), lint, typecheck and the build pass. All 34 new checks pass in
+headless Chromium, using a fake weather service on the same computer. One real
+OpenWeather check also worked: it counted once towards each limit, and the
+weather was calm, so there was no note. The checks for step 1 (81) and 4b (67)
+pass too. The checks for 2a–2c, step 3 and 4a weren't rerun.
 
-When a reminder is sent, it can check the weather forecast **once**, outside
-the notification check. It adds a note such as "Heavy rain is forecast around
-your departure."
+28 rules were broken on purpose, one at a time. At first, 4 weren't noticed, so
+the tests were improved. All 28 are now caught.
 
-- It's off by default, limited to 100 checks a day, and counts towards the
-  existing OpenWeather budget of 800.
-- It's available only when reminders run through 4c's scheduler.
-  A failure, missing forecast or used-up limit never delays the reminder.
+**How it works without a scheduler:**
+
+1. The notification check sends the reminder as before. If its weather note is
+   on, the check only marks the notification. **It never calls a provider.** A
+   test follows everything the check imports to make sure it can't.
+2. The open page shows the reminder, then makes a separate request:
+   `POST /api/alerts/[id]/weather`. Nothing waits for the answer, so the
+   weather can't delay a reminder.
+3. The server marks the weather check as used in one update **before** making
+   it. Two tabs, repeated requests or a crash can't cause a second one. If it
+   fails, there's no note and no retry.
+
+**Rules:**
+
+- **Off by default** for each reminder. There's no check once the trip has
+  left, or if the notification was dismissed or the trip deleted.
+- **Up to 100 checks a day for the whole app** (`DEMO_BUDGET_WEATHER_NOTES`).
+  Each call to OpenWeather also counts towards its limit of 800. If a check
+  can't be counted towards the 100, it isn't made. Other features' limits work
+  as before.
+- **It isn't always a forecast.** Up to 90 minutes before departure, it uses a
+  current reading, like the rest of the app, and says when it was taken.
+  Otherwise, it uses the nearest forecast and says that it can change.
+- **It mentions only** rain over 2 mm an hour ("heavy" over 7.5), wind over 30
+  km/h ("very strong" over 45), and visibility under 2 km ("very low" under 1
+  km). Readings add snow to rain, so at 3°C or below it says "rain or snow".
+- **No note doesn't mean good weather.** The check may have failed or reached
+  its limit. The form says so. Storms, flooding and road closures aren't
+  checked.
+
+**Worth knowing:**
+
+- Like the reminder, the note appears only while NoboJatra is open.
+- It covers the trip's start only, not the route or destination.
+- Pop-ups still close after 5.5 seconds, so a slow note may only be seen in the
+  bell. If two tabs are open, one may not show the note until its list reloads.
+- A reading can be reused for 10 minutes, and a forecast for 30. A reused one
+  still counts towards the 100, but not the 800.
+- The daily counters are shared with the live site if it uses the same
+  database. Local testing added a few to that day's counts, including calls to
+  the fake service, which never reached OpenWeather.
+
+**Not tested:** a note from real bad weather, real phones, other browsers, a
+real screen reader, or more than one server at a time. Snow, the daily limits
+and counter failures were tested only in code.
+
+**Still not planned:**
+
 - **No traffic alerts:** Bangladesh has no live traffic data, and constant
   checks would be costly elsewhere. **No fare alerts:** estimates can change
   because of their source, weather or time, not just the price.
