@@ -86,13 +86,12 @@ export type TripTrafficResult = {
   };
 };
 
-/** Matches the badge colors already used for the traffic summary panel
- * (emerald/amber/orange/red), just as line-friendly hex values. */
+/** Route strokes group heavy and severe traffic into the same red band. */
 export const TRAFFIC_LEVEL_COLORS: Record<TrafficLevel, string> = {
-  low: "#059669",
-  moderate: "#d97706",
-  high: "#ea580c",
-  severe: "#dc2626",
+  low: "#22c55e",
+  moderate: "#facc15",
+  high: "#ef4444",
+  severe: "#ef4444",
 };
 
 export const TRAFFIC_LEVEL_LABELS: Record<TrafficLevel, string> = {

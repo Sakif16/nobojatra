@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   AttributionControl,
@@ -43,7 +43,18 @@ function numberedIcon(label: string | number, name: string | null, index: number
   });
 }
 
-function AnimatedRoute({ positions, layer, delay, duration }: { positions: RouteResult["coords"]; layer: "glow" | "body" | "core"; delay: number; duration: number }) {
+const ROUTE_STROKES = [
+  { layer: "glow", color: "var(--route-accent)", weight: 14, opacity: 0.25 },
+  { layer: "body", color: "var(--route-accent)", weight: 6, opacity: 0.9 },
+  { layer: "core", color: "#fff0d9", weight: 2, opacity: 0.9 },
+] as const;
+
+function AnimatedRoute({ positions, stroke, delay, duration }: {
+  positions: RouteResult["coords"];
+  stroke: (typeof ROUTE_STROKES)[number];
+  delay: number;
+  duration: number;
+}) {
   const line = useRef<L.Polyline | null>(null);
   useEffect(() => {
     const element = line.current?.getElement() as SVGPathElement | undefined;
@@ -51,12 +62,8 @@ function AnimatedRoute({ positions, layer, delay, duration }: { positions: Route
     element?.style.setProperty("--planner-delay", `${delay}ms`);
     element?.style.setProperty("--planner-duration", `${duration}ms`);
   }, [positions, delay, duration]);
-  const options = {
-    glow: { color: "var(--route-accent)", weight: 14, opacity: 0.25 },
-    body: { color: "var(--route-accent)", weight: 6, opacity: 0.9 },
-    core: { color: "#fff0d9", weight: 2, opacity: 0.9 },
-  };
-  return <Polyline ref={line} positions={positions} pathOptions={{ ...options[layer], lineCap: "round", lineJoin: "round", className: `planner-route planner-route-${layer}`, interactive: false }} />;
+  const { layer, ...options } = stroke;
+  return <Polyline ref={line} positions={positions} interactive={false} pathOptions={{ ...options, lineCap: "round", lineJoin: "round", className: `planner-route planner-route-${layer}` }} />;
 }
 
 const MAPBOX_TOKEN = process.env.NEXT_PUBLIC_MAPBOX_TOKEN;
@@ -121,22 +128,20 @@ function TrafficLegend({
   traffic: TripTrafficResult | null | undefined;
   loading: boolean | undefined;
 }) {
-  if (!traffic && !loading) return null;
-
   return (
     <div className="pointer-events-none absolute top-3 right-3 z-1000 flex flex-col gap-1.5 rounded-xl border border-border bg-card/95 px-3 py-2 text-xs shadow-sm backdrop-blur">
       {loading ? (
         <span className="text-muted-foreground">Checking live traffic…</span>
       ) : (
         <>
-          <span className="font-medium text-foreground">Live traffic</span>
-          {(["low", "moderate", "high", "severe"] as const).map((level) => (
+          <span className="font-medium text-foreground">Route traffic</span>
+          {(["low", "moderate", "high"] as const).map((level) => (
             <span key={level} className="flex items-center gap-1.5 text-muted-foreground">
               <span
                 className="inline-block h-1.5 w-4 rounded-full"
                 style={{ background: TRAFFIC_LEVEL_COLORS[level] }}
               />
-              {TRAFFIC_LEVEL_LABELS[level]}
+              {level === "high" ? "Heavy or severe traffic" : TRAFFIC_LEVEL_LABELS[level]}
             </span>
           ))}
           {traffic?.isPeakHour && (
@@ -311,15 +316,13 @@ export default function RouteMap({
   const hasMultipleAlternatives = routes.length > 1 && (activeRoute?.legs.length ?? 0) <= 1;
 
   // The route was sampled down to a handful of points before being sent to
-  // the traffic service (see getTrafficSampleIndices); re-deriving the same
-  // indices here lets each traffic leg be drawn as the exact stretch of the
-  // polyline it describes. If the active route changed since traffic was
-  // fetched, the lengths won't line up and we fall back to the plain route.
+  // the traffic service (see getTrafficSampleIndices). Use those same
+  // indices to draw each reading along its sampled stretch of the route.
   const trafficSampleIndices = activeRoute
     ? getTrafficSampleIndices(activeRoute)
     : [];
   const trafficSegments =
-    traffic && activeRoute && trafficSampleIndices.length - 1 === traffic.legs.length
+    trafficAvailable && !trafficLoading && traffic?.country === country && activeRoute && trafficSampleIndices.length - 1 === traffic.legs.length
       ? traffic.legs.map((leg, index) => ({
           key: `${activeRoute.id}-traffic-${index}`,
           positions: activeRoute.coords.slice(
@@ -426,21 +429,25 @@ export default function RouteMap({
               />
             ))}
 
-        {hasTrip && activeRoute && (["glow", "body", "core"] as const).map((layer) => (
-          <AnimatedRoute key={`${activeRoute.id}-${layer}`} positions={activeRoute.coords} layer={layer} delay={choreographed && !routeChanged ? 350 : 0} duration={choreographed && routeChanged ? 550 : 750} />
-        ))}
-        {hasTrip && trafficAvailable && showTrafficTiles && trafficSegments?.map((segment) => (
-              <Fragment key={segment.key}>
+        {hasTrip && activeRoute && ROUTE_STROKES.map((stroke) =>
+          trafficSegments
+            ? trafficSegments.map((segment) => (
                 <Polyline
+                  key={`${segment.key}-${stroke.layer}`}
                   positions={segment.positions}
-                  pathOptions={{ color: '#000', weight: 10, opacity: 0.25, lineJoin: 'round' }}
+                  interactive={false}
+                  pathOptions={{
+                    color: stroke.layer === "core" ? `color-mix(in srgb, ${segment.color}, white 60%)` : segment.color,
+                    weight: stroke.weight,
+                    opacity: stroke.layer === "glow" ? 0.5 : stroke.opacity,
+                    lineCap: "round",
+                    lineJoin: "round",
+                    className: `planner-route-${stroke.layer}`,
+                  }}
                 />
-                <Polyline
-                  positions={segment.positions}
-                  pathOptions={{ color: segment.color, weight: 6, opacity: 0.98, lineJoin: 'round' }}
-                />
-              </Fragment>
-            ))}
+              ))
+            : <AnimatedRoute key={`${activeRoute.id}-${stroke.layer}`} positions={activeRoute.coords} stroke={stroke} delay={choreographed && !routeChanged ? 350 : 0} duration={choreographed && routeChanged ? 550 : 750} />
+        )}
 
         {/* Each marker says which place it is, on hover or tap and to a screen
             reader. The name is rendered by React inside the tooltip, so it is
@@ -513,7 +520,9 @@ export default function RouteMap({
         </MapControl>}
       </MapContainer>
 
-      {hasTrip && trafficAvailable && showTrafficTiles && <TrafficLegend traffic={traffic} loading={trafficLoading} />}
+      {hasTrip && (trafficSegments || (trafficAvailable && showTrafficTiles && trafficLoading)) && (
+        <TrafficLegend traffic={traffic} loading={trafficLoading} />
+      )}
     </div>
   );
 }
