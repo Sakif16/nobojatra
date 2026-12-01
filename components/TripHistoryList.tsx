@@ -1,6 +1,6 @@
 'use client'
 
-import { ArrowRight, CalendarClock, ChevronDown, ChevronRight, MapPin, X } from 'lucide-react'
+import { ArrowRight, CalendarClock, ChevronRight, MapPin, X } from 'lucide-react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { useMemo, useState } from 'react'
@@ -15,6 +15,7 @@ import { buttonVariants } from '@/components/ui/button'
 import PageHeader from '@/components/ui/page-header'
 import PageContainer from '@/components/ui/page-container'
 import Panel from '@/components/ui/panel'
+import SelectField from '@/components/ui/select-field'
 import ListRow from '@/components/ui/list-row'
 import Chip from '@/components/ui/chip'
 import EmptyState from '@/components/ui/empty-state'
@@ -258,22 +259,14 @@ export default function TripHistoryList({ activityData }: Props) {
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
               {/* One period control: "Last 7 days" used to be a chip and also
                   the first entry of this list beside it. */}
-              <label className="relative inline-flex items-center">
-                <span className="sr-only">Period</span>
-                <select
-                  value={searchPeriod}
-                  onChange={(e) => setSearchPeriod(e.target.value)}
-                  className="h-9 appearance-none rounded-full border border-border bg-card py-1 pr-9 pl-3 text-xs font-medium text-foreground outline-none transition-colors hover:bg-muted focus:border-primary"
-                >
-                  <option value={LAST_SEVEN_DAYS_VIEW}>Last 7 days</option>
-                  {activityData.monthlyGroups.map((group) => (
-                    <option key={group.monthKey} value={group.monthKey}>
-                      {group.monthLabel}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="pointer-events-none absolute right-3 size-4 text-muted-foreground" />
-              </label>
+              <SelectField aria-label="Period" variant="filter" value={searchPeriod} onChange={(e) => setSearchPeriod(e.target.value)}>
+                <option value={LAST_SEVEN_DAYS_VIEW}>Last 7 days</option>
+                {activityData.monthlyGroups.map((group) => (
+                  <option key={group.monthKey} value={group.monthKey}>
+                    {group.monthLabel}
+                  </option>
+                ))}
+              </SelectField>
 
               <span className="rounded-full border border-border bg-secondary px-2.5 py-1 text-xs font-medium text-secondary-foreground">
                 {selectedActivityTrips.length} search{selectedActivityTrips.length === 1 ? '' : 'es'}
@@ -308,7 +301,7 @@ export default function TripHistoryList({ activityData }: Props) {
               type="date"
               value={from}
               onChange={(e) => setFrom(e.target.value)}
-              className="rounded-full border border-border bg-background px-3 py-1.5 text-sm text-foreground scheme-dark [&::-webkit-calendar-picker-indicator]:opacity-70 [&::-webkit-calendar-picker-indicator]:brightness-0 [&::-webkit-calendar-picker-indicator]:invert [&::-webkit-calendar-picker-indicator]:hover:opacity-100"
+              className="h-11 rounded-xl border border-input bg-background/60 px-3 text-base text-foreground scheme-dark sm:text-sm [&::-webkit-calendar-picker-indicator]:opacity-70 [&::-webkit-calendar-picker-indicator]:brightness-0 [&::-webkit-calendar-picker-indicator]:invert [&::-webkit-calendar-picker-indicator]:hover:opacity-100"
             />
           </label>
           <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
@@ -317,15 +310,14 @@ export default function TripHistoryList({ activityData }: Props) {
               type="date"
               value={to}
               onChange={(e) => setTo(e.target.value)}
-              className="rounded-full border border-border bg-background px-3 py-1.5 text-sm text-foreground scheme-dark [&::-webkit-calendar-picker-indicator]:opacity-70 [&::-webkit-calendar-picker-indicator]:brightness-0 [&::-webkit-calendar-picker-indicator]:invert [&::-webkit-calendar-picker-indicator]:hover:opacity-100"
+              className="h-11 rounded-xl border border-input bg-background/60 px-3 text-base text-foreground scheme-dark sm:text-sm [&::-webkit-calendar-picker-indicator]:opacity-70 [&::-webkit-calendar-picker-indicator]:brightness-0 [&::-webkit-calendar-picker-indicator]:invert [&::-webkit-calendar-picker-indicator]:hover:opacity-100"
             />
           </label>
           <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
             Vehicle
-            <select
+            <SelectField
               value={vehicleKey}
               onChange={(e) => setVehicleKey(e.target.value)}
-              className="rounded-lg border border-border bg-background px-2.5 py-1.5 text-sm text-foreground"
             >
               <option value="">All vehicles</option>
               {vehicleOptions.map((option) => (
@@ -333,7 +325,7 @@ export default function TripHistoryList({ activityData }: Props) {
                   {option.label}
                 </option>
               ))}
-            </select>
+            </SelectField>
           </label>
 
           {hasFilters && (

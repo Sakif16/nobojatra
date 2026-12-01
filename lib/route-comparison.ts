@@ -3,8 +3,8 @@ import { calculateDistanceMeters } from "@/lib/trip-input";
 
 /**
  * Comparing the routes for a trip, and describing their tolls. It all uses
- * what a search already returned. Traffic isn't compared: it is only loaded
- * for the selected route, and loading it for each would multiply the calls.
+ * what a search already returned. The fastest order uses estimated drive
+ * times, because live traffic readings may only be available for some routes.
  */
 
 export type RouteSort = "suggested" | "fastest" | "shortest";

@@ -6,7 +6,7 @@ import { ProviderBudgetError, spendProviderBudget } from "@/lib/provider-budget"
 const DEFAULT_OPENWEATHER_BASE_URL = "https://api.openweathermap.org/data/2.5";
 const WEATHER_CACHE_TTL_MS = 10 * 60 * 1000;
 const WEATHER_COORDINATE_PRECISION = 3;
-const WEATHER_CACHE_SCHEMA_VERSION = 3;
+const WEATHER_CACHE_SCHEMA_VERSION = 4;
 // A forecast is revised a few times a day, so it can be kept longer than a
 // current reading, and one download covers every departure at that point.
 const FORECAST_CACHE_TTL_MS = 30 * 60 * 1000;
@@ -38,6 +38,7 @@ export type NormalizedWeather = {
   kind: WeatherKind;
   /** The time a forecast is for (ISO); null for a current reading. */
   forecastFor: string | null;
+  conditionDescription: string | null;
   temperatureCelsius: number;
   precipitationMmPerHour: number;
   windKmh: number;
@@ -82,6 +83,7 @@ type ForecastCacheEntry = {
 
 type OpenWeatherCurrentResponse = {
   dt?: unknown;
+  weather?: { description?: unknown }[];
   main?: {
     temp?: unknown;
   };
@@ -326,6 +328,7 @@ function normalizeWeatherResponse(
   const temperatureCelsius = toFiniteNumber(payload.main?.temp);
   const visibilityMeters = toFiniteNumber(payload.visibility);
   const observedUnixSeconds = toFiniteNumber(payload.dt);
+  const description = payload.weather?.[0]?.description;
 
   if (temperatureCelsius === null) {
     throw new WeatherServiceError("OpenWeatherMap response is missing temperature.");
@@ -343,6 +346,7 @@ function normalizeWeatherResponse(
     kind,
     // For a forecast entry `dt` is the time it is for, not when it was read.
     forecastFor: kind === "forecast" ? entryTime : null,
+    conditionDescription: typeof description === "string" ? description.trim() || null : null,
     temperatureCelsius: Math.round(temperatureCelsius * 10) / 10,
     precipitationMmPerHour:
       getPrecipitationMmPerHour(payload.rain) +

@@ -6,6 +6,7 @@ import { useId } from "react";
 import { buttonVariants } from "@/components/ui/button";
 import Chip from "@/components/ui/chip";
 import Panel from "@/components/ui/panel";
+import SelectField from "@/components/ui/select-field";
 import { countFilters, NO_FILTERS, type FareFilters, type FilterChoices } from "@/lib/fare-filters";
 import { cn } from "@/lib/utils";
 
@@ -74,24 +75,21 @@ function FilterControls({ choices, active, onChange, disabled, formatMoney, larg
       {limits.length > 0 && (
         <div className={cn("flex flex-wrap items-center gap-2", large && "flex-col items-stretch")}>
           <label htmlFor={fareId} className={labelClass}>Highest fare</label>
-          <select
+          <SelectField
             id={fareId}
+            variant={large ? "pill" : "filter"}
+            className={large ? "w-full" : undefined}
+            active={active.maxFare !== null}
             value={active.maxFare ?? ""}
             disabled={disabled}
             onChange={(event) => {
               const maxFare = event.target.value ? Number(event.target.value) : null;
               onChange((current) => ({ ...current, maxFare }));
             }}
-            className={cn(
-              "rounded-full border bg-background px-3 text-foreground outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-45",
-              // Under 16px, iPhones zoom in when the field is opened.
-              large ? "h-11 text-base" : "h-9 text-xs",
-              active.maxFare === null ? "border-input" : "border-primary text-primary",
-            )}
           >
             <option value="">Any fare</option>
             {limits.map((limit) => <option key={limit} value={limit}>Up to {formatMoney(limit)}</option>)}
-          </select>
+          </SelectField>
         </div>
       )}
 

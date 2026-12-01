@@ -2,8 +2,8 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { ChevronDown } from "lucide-react";
 import { useCountry } from "./CountryProvider";
+import SelectField from "@/components/ui/select-field";
 import { COUNTRY_CONFIG, COUNTRY_OPTIONS, isCountryCode } from "@/lib/country-config";
 
 const FLAGS = { BD: "🇧🇩", US: "🇺🇸", UK: "🇬🇧" } as const;
@@ -62,30 +62,18 @@ export default function CountrySwitcher({ className }: { className?: string }) {
 
   return (
     <div className={className}>
-      <label className="relative inline-flex items-center">
-        <span className="sr-only">Country</span>
-        <span className="pointer-events-none absolute left-3 text-base" aria-hidden="true">{FLAGS[country]}</span>
-        <select
-          value={country}
-          disabled={busy}
-          onChange={(event) => handleChange(event.target.value)}
-          className="h-10 cursor-pointer appearance-none rounded-full border border-border bg-card py-2 pr-9 pl-9 text-sm font-medium text-foreground outline-none transition-colors hover:bg-muted focus:border-primary disabled:cursor-not-allowed disabled:opacity-60"
-        >
-          {COUNTRY_OPTIONS.map((code) => (
-            <option
-              key={code}
-              value={code}
-              // Native option lists are OS-drawn: `color-scheme: dark` in
-              // globals.css is what darkens the popup on WebKit, and these
-              // colours cover the browsers that do honour option styling.
-              className="bg-popover text-popover-foreground"
-            >
-              {code} · {COUNTRY_CONFIG[code].label}
-            </option>
-          ))}
-        </select>
-        <ChevronDown className="pointer-events-none absolute right-3 size-4 text-muted-foreground" />
-      </label>
+      <SelectField
+        aria-label="Country"
+        variant="pill"
+        leading={FLAGS[country]}
+        value={country}
+        disabled={busy}
+        onChange={(event) => handleChange(event.target.value)}
+      >
+        {COUNTRY_OPTIONS.map((code) => (
+          <option key={code} value={code}>{code} · {COUNTRY_CONFIG[code].label}</option>
+        ))}
+      </SelectField>
       {error ? (
         <p role="alert" className="mt-1 text-xs text-destructive">
           {error}

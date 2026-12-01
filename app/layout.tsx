@@ -51,6 +51,22 @@ export default async function RootLayout({
   return (
     <html lang="en" className={`${inter.variable} dark h-full antialiased`}>
       <body className={`${inter.className} min-h-screen flex flex-col bg-background`}>
+        <svg aria-hidden="true" className="pointer-events-none absolute" width="0" height="0">
+          <defs>
+            {/* Raster tiles include their labels. Lift the light strokes after
+                the dark palette is applied, with a smooth cutoff below them. */}
+            <filter id="osm-label-contrast" colorInterpolationFilters="sRGB">
+              <feColorMatrix
+                type="matrix"
+                values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0.2126 0.7152 0.0722 0 0"
+              />
+              <feComponentTransfer result="highlights">
+                <feFuncA type="table" tableValues="0 0 0 0 0.12 0.32 0.41 0.44 0.44 0.44 0.44" />
+              </feComponentTransfer>
+              <feComposite in="highlights" in2="SourceGraphic" operator="atop" />
+            </filter>
+          </defs>
+        </svg>
         {children}
         <OfflineBar />
       </body>

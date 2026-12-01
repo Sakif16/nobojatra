@@ -37,7 +37,7 @@ async function withProvider(body) {
       json: async () =>
         endpoint === "forecast"
           ? { list: FORECAST }
-          : { dt: NOW / 1000, main: { temp: 31 }, wind: { speed: 1 }, visibility: 10_000, rain: { "1h": 0.4 } },
+          : { dt: NOW / 1000, weather: [{ description: "light rain" }], main: { temp: 31 }, wind: { speed: 1 }, visibility: 10_000, rain: { "1h": 0.4 } },
     };
   };
 
@@ -58,6 +58,7 @@ test("a trip leaving now gets the current reading, a later one gets the forecast
     assert.equal(now.kind, "current");
     assert.equal(now.forecastFor, null);
     assert.equal(now.temperatureCelsius, 31);
+    assert.equal(now.conditionDescription, "light rain");
 
     // Forty minutes away: what is outside now describes it better than the
     // next three-hour step.
@@ -68,6 +69,7 @@ test("a trip leaving now gets the current reading, a later one gets the forecast
     assert.equal(later.kind, "forecast");
     // The step nearest the departure, not the first or the next one.
     assert.equal(later.forecastFor, "2026-10-14T09:00:00.000Z");
+    assert.equal(later.conditionDescription, null);
     // 36 mm over the three-hour step is 12 mm an hour.
     assert.equal(later.precipitationMmPerHour, 12);
     assert.equal(later.windKmh, 50.4);

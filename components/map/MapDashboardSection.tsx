@@ -14,12 +14,11 @@ import { SkeletonRows } from "@/components/ui/skeleton";
 import type { SavedPlaceOption } from "./PlaceAutocomplete";
 import {
   fetchRoutes,
-  fetchTripTraffic,
-  getTrafficSampleIndices,
   updateTripHistorySelectedRoute,
   type RouteResult,
   type TripTrafficResult,
 } from "@/lib/routing";
+import { createPlannerTrafficCache } from "@/lib/planner-traffic";
 import type {
   TripLocation,
   TripValidationErrors,
@@ -33,18 +32,6 @@ import { readJson } from "@/lib/read-json";
 import { getErrorMessage } from "@/lib/request-error";
 import StatusMessage from "@/components/ui/status-message";
 import type { RestoredPlannerTrip } from "@/lib/planner-restore";
-
-function getTrafficPointsForRoute(route: RouteResult) {
-  const indices = getTrafficSampleIndices(route);
-  const points = indices
-    .map((coordinateIndex) => {
-      const coordinate = route.coords[coordinateIndex];
-      return coordinate ? { lat: coordinate[0], lng: coordinate[1] } : null;
-    })
-    .filter((point): point is { lat: number; lng: number } => point !== null);
-
-  return points.length >= 2 ? points : null;
-}
 
 type RouteSaveStatus =
   | "idle"
@@ -164,6 +151,7 @@ function Planner({
   const [trafficDeparture, setTrafficDeparture] =
     useState<TrafficDeparture | null>(restored ? { departureMode: restored.values.departureMode, scheduledAt: restored.scheduledAt, timeZone: restored.timeZone } : null);
   const trafficRequestRef = useRef(0);
+  const trafficCacheRef = useRef<ReturnType<typeof createPlannerTrafficCache> | null>(null);
   const [activeRouteId, setActiveRouteId] = useState<string | null>(restored?.selectedRouteId ?? null);
   const [searchSequence, setSearchSequence] = useState(0);
   const [routeChanged, setRouteChanged] = useState(false);
@@ -190,9 +178,12 @@ function Planner({
     revision: number;
   } | null>(restored ? { values: restored.values, revision: 0 } : initialTrip ? { values: initialTrip, revision: 0 } : null);
 
-  // Leaving the planner, or remounting it for another country, drops the
-  // search in flight with it.
-  useEffect(() => () => searchRef.current?.abort(), []);
+  // Leaving the planner or changing country drops the search and its traffic.
+  useEffect(() => () => {
+    searchRef.current?.abort();
+    trafficCacheRef.current?.abort();
+    trafficRequestRef.current += 1;
+  }, []);
 
   async function handleRouteSelect(routeId: string) {
     if (routeId !== activeRouteId) setRouteChanged(true);
@@ -200,7 +191,7 @@ function Planner({
 
     const selectedRoute = routes.find((route) => route.id === routeId);
     if (selectedRoute && trafficDeparture) {
-      void loadRouteTraffic(selectedRoute, trafficDeparture);
+      void loadRouteTraffic(selectedRoute, routes, trafficDeparture);
     }
 
     if (!tripHistoryId) return;
@@ -243,6 +234,8 @@ function Planner({
   function clearResults() {
     searchRef.current?.abort();
     searchRef.current = null;
+    trafficCacheRef.current?.abort();
+    trafficCacheRef.current = null;
     trafficRequestRef.current += 1;
     routeSelectRef.current += 1;
     setLoading(false);
@@ -264,15 +257,16 @@ function Planner({
 
   async function loadRouteTraffic(
     route: RouteResult,
+    routeOptions: RouteResult[],
     departure: TrafficDeparture
   ) {
     const requestId = trafficRequestRef.current + 1;
     trafficRequestRef.current = requestId;
-    setTraffic(null);
     setTrafficError(null);
 
     // Nothing to ask for: the route's time stays the car-route estimate.
     if (!canRequestTraffic(country, features)) {
+      setTraffic(null);
       setTrafficLoading(false);
       setTrafficError(
         `${describeTrafficUnavailable(country, features)} Travel times are estimates without traffic.`
@@ -280,24 +274,18 @@ function Planner({
       return;
     }
 
-    setTrafficLoading(true);
+    const trafficCache = trafficCacheRef.current ??= createPlannerTrafficCache(routeOptions, departure);
+    const cached = trafficCache.getCached(route.id);
+    setTraffic(cached ?? null);
+    setTrafficLoading(!cached);
+    if (cached) return;
 
     try {
-      const points = getTrafficPointsForRoute(route);
-      if (!points) {
-        throw new Error("Live traffic is unavailable for this route.");
-      }
-
-      const routeTraffic = await fetchTripTraffic(
-        points[0],
-        points[points.length - 1],
-        points.slice(1, -1),
-        departure
-      );
-
+      const routeTraffic = await trafficCache.load(route);
       if (trafficRequestRef.current === requestId) {
         setTraffic(routeTraffic);
       }
+      void trafficCache.preload();
     } catch (trafficErr) {
       if (trafficRequestRef.current === requestId) {
         setTrafficError(
@@ -385,7 +373,7 @@ function Planner({
       } satisfies TrafficDeparture;
       setActiveRouteId(firstRoute?.id ?? null);
       setTrafficDeparture(departure);
-      if (firstRoute) void loadRouteTraffic(firstRoute, departure);
+      if (firstRoute) void loadRouteTraffic(firstRoute, result.routes, departure);
     } catch (err) {
       // A replaced search has nothing to report; its replacement owns the UI.
       if (search.signal.aborted) return;

@@ -545,8 +545,8 @@ test("the choice is offered only where there is toll information", () => {
 test("routes are compared without asking for more traffic", () => {
   const results = read("components/map/RouteResults.tsx");
   assert.match(results, /const canCompare = !isMultiStop && routes\.length > 1/);
-  assert.match(results, /sortRoutes\(routes, sort\)\.map/);
-  assert.match(results, /Uses estimated times, without live traffic\./);
+  assert.match(results, /const sortedRoutes = sortRoutes\(routes, sort\)/);
+  assert.match(results, /Fastest first by estimated drive time/);
   assert.doesNotMatch(read("lib/route-comparison.ts"), /fetch\(|fetchTripTraffic|server-only/);
 
   // A search can ask for one route, so one isn't all there is.
@@ -554,7 +554,7 @@ test("routes are compared without asking for more traffic", () => {
   assert.doesNotMatch(results, /distinct route found/);
 
   // The warning goes above the routes, and fares mention tolls too.
-  assert.ok(results.indexOf("{detourWarning}") < results.indexOf("sortRoutes(routes, sort).map"));
+  assert.ok(results.indexOf("{detourWarning}") < results.indexOf("sortedRoutes.map"));
   assert.match(read("components/FareResults.tsx"), /hasTolls\(trip\) && [\s\S]{0,260}This route includes tolls\. Fare estimates may not include them/);
   assert.match(read("app/api/fares/route.ts"), /typeof selectedRoute\.tollShare === "number"/);
 });

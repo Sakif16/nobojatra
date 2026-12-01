@@ -8,7 +8,6 @@ import {
   TileLayer,
   Polyline,
   Marker,
-  Pane,
   Tooltip,
   useMap,
 } from "react-leaflet";
@@ -18,6 +17,8 @@ import { escapeHtml } from "@/lib/escape-html";
 import { useServerFeatures } from "@/components/features/FeatureProvider";
 import { COUNTRY_CONFIG, type CountryCode } from "@/lib/country-config";
 import { canRequestTraffic } from "@/lib/feature-messages";
+import { describeAccessGap } from "@/lib/route-access";
+import PlaceWeatherMarker from "./PlaceWeatherMarker";
 import {
   INACTIVE_ROUTE_COLOR,
   TRAFFIC_LEVEL_COLORS,
@@ -29,11 +30,10 @@ import {
 } from "@/lib/routing";
 
 // Leaflet's default marker icons reference image files that don't resolve
-// correctly under Next.js bundling — we build our own numbered markers instead.
+// correctly under Next.js bundling — we build our own stop markers instead.
 //
 // `divIcon` takes a raw HTML string, so both values are escaped on the way in.
-// The labels are "A", "B" and stop numbers today; escaping here means that
-// stays safe whatever a later change passes.
+// The labels are stop numbers today; escaping also keeps future labels safe.
 function numberedIcon(label: string | number, name: string | null, index: number, choreographed: boolean) {
   return L.divIcon({
     className: "",
@@ -49,9 +49,10 @@ const ROUTE_STROKES = [
   { layer: "core", color: "#fff0d9", weight: 2, opacity: 0.9 },
 ] as const;
 
-function AnimatedRoute({ positions, stroke, delay, duration }: {
+function AnimatedRouteSegment({ positions, stroke, trafficColor, delay, duration }: {
   positions: RouteResult["coords"];
   stroke: (typeof ROUTE_STROKES)[number];
+  trafficColor?: string;
   delay: number;
   duration: number;
 }) {
@@ -63,11 +64,66 @@ function AnimatedRoute({ positions, stroke, delay, duration }: {
     element?.style.setProperty("--planner-duration", `${duration}ms`);
   }, [positions, delay, duration]);
   const { layer, ...options } = stroke;
-  return <Polyline ref={line} positions={positions} interactive={false} pathOptions={{ ...options, lineCap: "round", lineJoin: "round", className: `planner-route planner-route-${layer}` }} />;
+  return (
+    <Polyline ref={line} positions={positions} interactive={false} pathOptions={{
+      ...options,
+      color: trafficColor && layer === "core"
+        ? `color-mix(in srgb, ${trafficColor}, white 60%)`
+        : trafficColor ?? stroke.color,
+      opacity: trafficColor && layer === "glow" ? 0.5 : stroke.opacity,
+      lineCap: "round",
+      lineJoin: "round",
+      className: `planner-route planner-route-segment planner-route-${layer}`,
+    }} />
+  );
+}
+
+function SelectedRoute({ coords, traffic, delay, duration }: {
+  coords: RouteResult["coords"];
+  traffic: TripTrafficResult | null;
+  delay: number;
+  duration: number;
+}) {
+  // Use the same paths before and after traffic arrives, so changing their
+  // colors never restarts or interrupts the selection animation.
+  const segments = useMemo(() => {
+    const indices = getTrafficSampleIndices({ coords });
+    const sections = indices.slice(1).map((endIndex, index) => {
+      const positions = coords.slice(indices[index], endIndex + 1);
+      const meters = positions.slice(1).reduce(
+        (sum, point, i) => sum + L.latLng(positions[i]).distanceTo(point),
+        0,
+      );
+      return { positions, meters };
+    });
+    const totalMeters = sections.reduce((sum, section) => sum + section.meters, 0);
+    const timedSections = [];
+    let progress = 0;
+    for (const { positions, meters } of sections) {
+      const fraction = totalMeters > 0 ? meters / totalMeters : 1 / sections.length;
+      timedSections.push({ positions, start: progress, fraction });
+      progress += fraction;
+    }
+    return timedSections;
+  }, [coords]);
+
+  // Draw the halo for every section beneath the body and core layers.
+  return ROUTE_STROKES.flatMap((stroke) => segments.map((segment, index) => {
+    const leg = traffic?.legs[index];
+    return (
+      <AnimatedRouteSegment
+        key={`${stroke.layer}-${index}`}
+        positions={segment.positions}
+        stroke={stroke}
+        trafficColor={leg && TRAFFIC_LEVEL_COLORS[leg.congestionLevel]}
+        delay={delay + duration * segment.start}
+        duration={duration * segment.fraction}
+      />
+    );
+  }));
 }
 
 const MAPBOX_TOKEN = process.env.NEXT_PUBLIC_MAPBOX_TOKEN;
-const CARTO_API_KEY = process.env.NEXT_PUBLIC_CARTO_API_KEY?.trim();
 
 // Each layer credits the provider whose tiles it shows, and only that one.
 // Leaflet adds a layer's credit when the layer is added and removes it with
@@ -75,7 +131,6 @@ const CARTO_API_KEY = process.env.NEXT_PUBLIC_CARTO_API_KEY?.trim();
 const OSM_ATTRIBUTION =
   '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
 const MAPBOX_ATTRIBUTION = '&copy; <a href="https://www.mapbox.com/about/maps/">Mapbox</a>';
-const CARTO_ATTRIBUTION = '&copy; <a href="https://carto.com/attributions">CARTO</a>';
 const TOMTOM_ATTRIBUTION = '&copy; <a href="https://www.tomtom.com/">TomTom</a>';
 
 /** Space kept clear around a fitted route, in pixels. */
@@ -299,12 +354,18 @@ export default function RouteMap({
   const trafficAvailable = canRequestTraffic(country, useServerFeatures());
   const hasTrip = Boolean(origin && destination);
   const isRoundTrip = Boolean(origin && destination && destination.lat === origin.lat && destination.lng === origin.lng);
-  const originIcon = useMemo(() => origin ? numberedIcon("A", placeName(origin), 0, choreographed) : undefined, [origin, choreographed]);
   const stopIcons = useMemo(() => stops.map((stop, index) => numberedIcon(index + 1, placeName(stop), index + 1, choreographed)), [stops, choreographed]);
-  const destinationIcon = useMemo(() => destination ? numberedIcon("B", placeName(destination), stops.length + 1, choreographed) : undefined, [destination, stops.length, choreographed]);
 
   const activeRoute =
     routes.find((r) => r.id === activeRouteId) ?? routes[0] ?? null;
+
+  const destinationIndex = stops.length + 1;
+  const waypointLabels = [origin, ...stops, destination].map((point) => point?.label ?? point?.name);
+  function accessNotesFor(...indices: number[]) {
+    return (activeRoute?.accessGaps ?? [])
+      .filter((gap) => indices.includes(gap.waypointIndex))
+      .map((gap) => describeAccessGap(gap, waypointLabels));
+  }
 
   // /api/tiles/tomtom/[z]/[x]/[y] proxies TomTom's traffic tiles server-side
   // so the API key never reaches the browser — used whenever no Mapbox
@@ -315,23 +376,10 @@ export default function RouteMap({
 
   const hasMultipleAlternatives = routes.length > 1 && (activeRoute?.legs.length ?? 0) <= 1;
 
-  // The route was sampled down to a handful of points before being sent to
-  // the traffic service (see getTrafficSampleIndices). Use those same
-  // indices to draw each reading along its sampled stretch of the route.
-  const trafficSampleIndices = activeRoute
-    ? getTrafficSampleIndices(activeRoute)
-    : [];
-  const trafficSegments =
-    trafficAvailable && !trafficLoading && traffic?.country === country && activeRoute && trafficSampleIndices.length - 1 === traffic.legs.length
-      ? traffic.legs.map((leg, index) => ({
-          key: `${activeRoute.id}-traffic-${index}`,
-          positions: activeRoute.coords.slice(
-            trafficSampleIndices[index],
-            trafficSampleIndices[index + 1] + 1
-          ),
-          color: TRAFFIC_LEVEL_COLORS[leg.congestionLevel],
-        }))
-      : null;
+  const routeTraffic = trafficAvailable && !trafficLoading && traffic?.country === country && activeRoute &&
+    getTrafficSampleIndices(activeRoute).length === traffic.legs.length + 1
+    ? traffic
+    : null;
 
   return (
     /*
@@ -360,21 +408,17 @@ export default function RouteMap({
         attributionControl={false}
         scrollWheelZoom
         maxBoundsViscosity={1}
-        style={{ height: "100%", width: "100%", borderRadius: square ? 0 : "1rem" }}
+        style={{
+          height: "100%",
+          width: "100%",
+          borderRadius: square ? 0 : "1rem",
+          background: MAPBOX_TOKEN ? "#f2efe9" : undefined,
+        }}
       >
-        {/* Both basemap providers use OpenStreetMap data. `{r}` asks CARTO
-            for high-resolution tiles on high-density screens; Leaflet's
-            detectRetina is left off, since the two together loaded tiles a
-            zoom level too detailed at double resolution. */}
+        {/* Mapbox Streets also uses OpenStreetMap data, so it credits both. */}
         <TileLayer
-          attribution={
-            MAPBOX_TOKEN ? `${MAPBOX_ATTRIBUTION} ${OSM_ATTRIBUTION}` : CARTO_API_KEY ? `${OSM_ATTRIBUTION} ${CARTO_ATTRIBUTION}` : OSM_ATTRIBUTION
-          }
-          // The warm tint is for the dark basemaps. The OpenStreetMap
-          // fallback is a light map, darkened by its own filter instead so it
-          // neither flashes white nor clashes with the dark app.
-          className={MAPBOX_TOKEN || CARTO_API_KEY ? "route-base-tiles" : "route-base-tiles-osm"}
-          subdomains="abcd"
+          attribution={MAPBOX_TOKEN ? `${MAPBOX_ATTRIBUTION} ${OSM_ATTRIBUTION}` : OSM_ATTRIBUTION}
+          className={MAPBOX_TOKEN ? undefined : "osm-basemap-tiles"}
           noWrap
           // Keep a ring of loaded tiles around the view, and load new ones
           // once a zoom settles rather than at every step of it: fewer empty
@@ -383,21 +427,10 @@ export default function RouteMap({
           updateWhenZooming={false}
           url={
             MAPBOX_TOKEN
-              ? `https://api.mapbox.com/styles/v1/mapbox/dark-v11/tiles/{z}/{x}/{y}?access_token=${MAPBOX_TOKEN}`
-              : CARTO_API_KEY
-                ? `https://{s}.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}{r}.png?key=${encodeURIComponent(CARTO_API_KEY)}`
-                : "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+              ? `https://api.mapbox.com/styles/v1/mapbox/streets-v12/tiles/256/{z}/{x}/{y}?access_token=${MAPBOX_TOKEN}`
+              : "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
           }
         />
-
-        {/* CARTO's labels for dark maps: light text on a dark halo, drawn in
-            their own pane above the streets and below the route. An earlier
-            version inverted the light map's labels, which turned their white
-            halos black — black blotches on the brightened roads. */}
-        {!MAPBOX_TOKEN && CARTO_API_KEY && <Pane name="place-labels" style={{ zIndex: 350, pointerEvents: "none" }}>
-          <TileLayer className="route-place-labels" subdomains="abcd" noWrap keepBuffer={6} updateWhenZooming={false}
-            url={`https://{s}.basemaps.cartocdn.com/dark_only_labels/{z}/{x}/{y}{r}.png?key=${encodeURIComponent(CARTO_API_KEY)}`} />
-        </Pane>}
 
         {/* Traffic tile overlay (Mapbox or TomTom) */}
         {hasTrip && trafficAvailable && trafficTileUrl && showTrafficTiles && (
@@ -429,37 +462,25 @@ export default function RouteMap({
               />
             ))}
 
-        {hasTrip && activeRoute && ROUTE_STROKES.map((stroke) =>
-          trafficSegments
-            ? trafficSegments.map((segment) => (
-                <Polyline
-                  key={`${segment.key}-${stroke.layer}`}
-                  positions={segment.positions}
-                  interactive={false}
-                  pathOptions={{
-                    color: stroke.layer === "core" ? `color-mix(in srgb, ${segment.color}, white 60%)` : segment.color,
-                    weight: stroke.weight,
-                    opacity: stroke.layer === "glow" ? 0.5 : stroke.opacity,
-                    lineCap: "round",
-                    lineJoin: "round",
-                    className: `planner-route-${stroke.layer}`,
-                  }}
-                />
-              ))
-            : <AnimatedRoute key={`${activeRoute.id}-${stroke.layer}`} positions={activeRoute.coords} stroke={stroke} delay={choreographed && !routeChanged ? 350 : 0} duration={choreographed && routeChanged ? 550 : 750} />
+        {hasTrip && activeRoute && (
+          <SelectedRoute
+            key={activeRoute.id}
+            coords={activeRoute.coords}
+            traffic={routeTraffic}
+            delay={choreographed && !routeChanged ? 350 : 0}
+            duration={choreographed && routeChanged ? 550 : 750}
+          />
         )}
 
-        {/* Each marker says which place it is, on hover or tap and to a screen
-            reader. The name is rendered by React inside the tooltip, so it is
-            text, never markup. */}
-        {origin && destination && <Marker
-          position={[origin.lat, origin.lng]}
-          icon={originIcon}
-          title={markerTitle(isRoundTrip ? "Origin and destination" : "Origin", origin)}
-          alt={markerTitle(isRoundTrip ? "Origin and destination" : "Origin", origin)}
-        >
-          <Tooltip>{markerTitle(isRoundTrip ? "Origin and destination" : "Origin", origin)}</Tooltip>
-        </Marker>}
+        {origin && destination && <PlaceWeatherMarker
+          key={`origin-${country}-${origin.lat}-${origin.lng}`}
+          point={origin}
+          role={isRoundTrip ? "Origin and destination" : "Origin"}
+          letter="A"
+          country={country}
+          animationDelay={choreographed ? 150 : 0}
+          accessNotes={isRoundTrip ? accessNotesFor(0, destinationIndex) : accessNotesFor(0)}
+        />}
         {origin && destination && stops.map((s, i) => (
           <Marker
             key={`stop-${i}`}
@@ -474,14 +495,15 @@ export default function RouteMap({
         {/* A round trip ends where it starts. Drawing "B" there would cover
             "A", so the one marker stands for both. */}
         {origin && destination && !isRoundTrip && (
-          <Marker
-            position={[destination.lat, destination.lng]}
-            icon={destinationIcon}
-            title={markerTitle("Destination", destination)}
-            alt={markerTitle("Destination", destination)}
-          >
-            <Tooltip>{markerTitle("Destination", destination)}</Tooltip>
-          </Marker>
+          <PlaceWeatherMarker
+            key={`destination-${country}-${destination.lat}-${destination.lng}`}
+            point={destination}
+            role="Destination"
+            letter="B"
+            country={country}
+            animationDelay={choreographed ? 150 + destinationIndex * 80 : destinationIndex * 70}
+            accessNotes={accessNotesFor(destinationIndex)}
+          />
         )}
 
         <AttributionControl position="bottomleft" />
@@ -520,7 +542,7 @@ export default function RouteMap({
         </MapControl>}
       </MapContainer>
 
-      {hasTrip && (trafficSegments || (trafficAvailable && showTrafficTiles && trafficLoading)) && (
+      {hasTrip && (routeTraffic || (trafficAvailable && showTrafficTiles && trafficLoading)) && (
         <TrafficLegend traffic={traffic} loading={trafficLoading} />
       )}
     </div>

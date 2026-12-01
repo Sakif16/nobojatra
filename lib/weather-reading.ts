@@ -1,4 +1,10 @@
 import { formatTripDateTime } from "@/lib/trip-time";
+import type { NormalizedWeather } from "@/lib/weather";
+
+export type PlaceWeather = Pick<
+  NormalizedWeather,
+  "conditionDescription" | "temperatureCelsius" | "precipitationMmPerHour" | "windKmh" | "visibilityMeters" | "observedAt"
+> & { timeZone: string };
 
 /**
  * How a weather reading is described on screen. Kept apart from ./weather,
