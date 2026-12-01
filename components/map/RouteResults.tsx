@@ -65,6 +65,12 @@ export default function RouteResults({
     activeRoute.travelDurationMin ?? activeRoute.durationMin - dwellDurationMin;
   const suggested = routes.find((route) => route.rank === 1) ?? routes[0];
   const canCompare = !isMultiStop && routes.length > 1;
+  const sortedRoutes = sortRoutes(routes, sort);
+  const comparison = sort === "fastest"
+    ? { metric: "durationMin" as const, badge: "Fastest estimate" }
+    : sort === "shortest"
+      ? { metric: "distanceKm" as const, badge: "Shortest" }
+      : null;
   const tollResult = describeTollResult(routes, avoidTolls);
   const activeTollLabel = getTollLabel(activeRoute);
   const hasTollLabel = routes.some((route) => getTollLabel(route) !== null);
@@ -95,9 +101,11 @@ export default function RouteResults({
                 </Chip>
               ))}
             </div>
-            {sort === "fastest" && (
-              <p className="text-xs text-muted-foreground">Uses estimated times, without live traffic.</p>
-            )}
+            <p role="status" className="text-xs text-muted-foreground">
+              {sort === "suggested" && "Recommended order"}
+              {sort === "fastest" && "Fastest first by estimated drive time"}
+              {sort === "shortest" && "Shortest first by route distance"}
+            </p>
           </>
         )}
       </div>
@@ -117,9 +125,10 @@ export default function RouteResults({
       )}
 
       {!isMultiStop &&
-        sortRoutes(routes, sort).map((route, index) => {
+        sortedRoutes.map((route, index) => {
           const active = route.id === (activeRouteId ?? routes[0].id);
           const badge = route.rank === 1 ? "Suggested" : "Alternative";
+          const bestMatch = comparison && route[comparison.metric] === sortedRoutes[0][comparison.metric];
           const difference = describeRouteDifference(route, suggested);
           const tollLabel = getTollLabel(route);
 
@@ -132,9 +141,11 @@ export default function RouteResults({
               className="planner-fade-up"
               leading={route.rank}
               title={`Route ${route.rank}`}
-              pill={<Pill>{badge}</Pill>}
+              pill={bestMatch ? <Pill className="bg-primary/10 text-primary">{comparison.badge}</Pill> : <Pill>{badge}</Pill>}
               meta={<>
-                    {route.distanceKm} km • {route.durationMin} min
+                    <span className={sort === "shortest" ? "font-semibold text-foreground" : undefined}>{route.distanceKm} km</span>
+                    {" • "}
+                    <span className={sort === "fastest" ? "font-semibold text-foreground" : undefined}>{route.durationMin} min</span>
                     {active && traffic && <span className={cn("ml-1 font-medium", { low: "text-emerald-400", moderate: "text-amber-400", high: "text-orange-400", severe: "text-red-400" }[traffic.totals.congestionLevel])}> • {traffic.totals.congestionLevel} traffic</span>}
                     {difference && <span className="block">{difference}</span>}
                     {tollLabel && <span className="block">{tollLabel}</span>}

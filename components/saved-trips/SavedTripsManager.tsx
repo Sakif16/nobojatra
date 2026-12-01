@@ -26,6 +26,7 @@ import EmptyState from "@/components/ui/empty-state";
 import LoadError from "@/components/ui/load-error";
 import { SkeletonRows } from "@/components/ui/skeleton";
 import { fieldClassName } from "@/components/ui/field-styles";
+import SelectField from "@/components/ui/select-field";
 
 type SavedTripsResponse = { trips?: SavedTripDetail[]; maxTrips?: number };
 
@@ -148,21 +149,20 @@ export default function SavedTripsManager({
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Search by name or place"
             aria-label="Search saved trips"
-            className={fieldClassName(false, "min-w-0 flex-1 basis-56")}
+            className={fieldClassName(false, "h-11 min-w-0 flex-1 basis-56 py-0")}
           />
-          <label className="flex items-center gap-2 text-xs text-muted-foreground">
+          <label className="flex min-w-0 max-w-full items-center gap-2 text-xs text-muted-foreground">
             Sort
-            <select
+            <SelectField
               value={sort}
               onChange={(event) => setSort(event.target.value as SavedTripSort)}
-              className={fieldClassName(false, "w-auto py-2.5 pr-8")}
             >
               {SAVED_TRIP_SORT_OPTIONS.map((option) => (
                 <option key={option.value} value={option.value}>
                   {option.label}
                 </option>
               ))}
-            </select>
+            </SelectField>
           </label>
         </div>
       )}

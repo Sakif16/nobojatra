@@ -1,12 +1,13 @@
 "use client";
 
-import { CalendarRange, ChevronDown } from "lucide-react";
+import { CalendarRange } from "lucide-react";
 import Link from "next/link";
 import { useId, useState, type ReactNode } from "react";
 import { buttonVariants } from "@/components/ui/button";
 import EmptyState from "@/components/ui/empty-state";
 import LoadError from "@/components/ui/load-error";
 import Panel from "@/components/ui/panel";
+import SelectField from "@/components/ui/select-field";
 import { SkeletonRows } from "@/components/ui/skeleton";
 import StatusMessage from "@/components/ui/status-message";
 import { COUNTRY_CONFIG, formatAmount, formatFare, type CountryCode } from "@/lib/country-config";
@@ -280,16 +281,16 @@ function MonthByMonth({ summary }: { summary: Summary }) {
       {countries.length > 1 && (
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <label htmlFor={selectId} className="text-xs font-medium text-muted-foreground">Fares in</label>
-          <select
+          <SelectField
             id={selectId}
+            variant="filter"
             value={country}
             onChange={(event) => setChosen(event.target.value as CountryCode)}
-            className="h-11 rounded-xl border border-input bg-background px-3 text-base text-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50 sm:h-9 sm:text-sm"
           >
             {countries.map((code) => (
               <option key={code} value={code}>{COUNTRY_CONFIG[code].currency} ({COUNTRY_CONFIG[code].label})</option>
             ))}
-          </select>
+          </SelectField>
         </div>
       )}
       <table className="w-full table-fixed text-sm">
@@ -394,19 +395,16 @@ export default function MonthlySummary({ month, onMonthChange }: {
           </p>
         </div>
         {months.length > 0 && (
-          <label className="relative inline-flex items-center">
-            <span className="sr-only">Month</span>
-            <select
-              value={months.includes(shownMonth) ? shownMonth : ""}
-              // This month needs no value, so a saved link keeps following it.
-              onChange={(event) => onMonthChange(event.target.value === months[0] ? null : event.target.value)}
-              className="h-11 appearance-none rounded-full border border-border bg-card py-1 pr-10 pl-4 text-base font-medium text-foreground outline-none transition-colors hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 sm:text-sm"
-            >
-              {!months.includes(shownMonth) && <option value="" disabled>Choose a month</option>}
-              {months.map((key) => <option key={key} value={key}>{monthName(key)}</option>)}
-            </select>
-            <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-3 size-4 text-muted-foreground" />
-          </label>
+          <SelectField
+            aria-label="Month"
+            variant="pill"
+            value={months.includes(shownMonth) ? shownMonth : ""}
+            // This month needs no value, so a saved link keeps following it.
+            onChange={(event) => onMonthChange(event.target.value === months[0] ? null : event.target.value)}
+          >
+            {!months.includes(shownMonth) && <option value="" disabled>Choose a month</option>}
+            {months.map((key) => <option key={key} value={key}>{monthName(key)}</option>)}
+          </SelectField>
         )}
       </div>
 

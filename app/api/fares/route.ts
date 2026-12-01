@@ -220,6 +220,7 @@ async function handlePost(req: NextRequest) {
     map: {
       origin: toMapPoint(trip.origin),
       destination: toMapPoint(trip.destination),
+      traffic,
       stops: (Array.isArray(trip.stops) ? trip.stops : [])
         .map(toMapPoint)
         .filter((stop): stop is MapPoint => stop !== null),

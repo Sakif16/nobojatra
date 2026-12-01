@@ -9,11 +9,11 @@ import {
   type CountryCode,
 } from "@/lib/country-config";
 import connectMongoDB from "@/lib/mongodb";
+import { getTrafficSamplePoints } from "@/lib/routing";
 import {
   getTrafficForTrip,
   isDeparturePeakHour,
   type DepartureOptions,
-  type TrafficPoint,
   type TripTrafficResult,
 } from "@/lib/traffic-service";
 import {
@@ -239,18 +239,6 @@ function getDepartureOptions(trip: StoredTripHistory): DepartureOptions {
   return { mode: "now" };
 }
 
-function sampleTrafficPoints(coords: LatLngTuple[]): TrafficPoint[] | null {
-  const sampleCount = Math.min(10, coords.length);
-  if (sampleCount < 2) return null;
-  const points: TrafficPoint[] = [];
-  for (let index = 0; index < sampleCount; index += 1) {
-    const coordinateIndex = Math.round((index * (coords.length - 1)) / (sampleCount - 1));
-    const coordinate = coords[coordinateIndex];
-    if (coordinate) points.push({ lat: coordinate[0], lng: coordinate[1] });
-  }
-  return points.length >= 2 ? points : null;
-}
-
 export async function loadFareTripContext(
   userId: string,
   tripHistoryId: string,
@@ -326,8 +314,8 @@ export async function getFareTripTraffic(context: FareTripContext): Promise<{
 }> {
   // Not an outage, so nothing to request and nothing to log.
   if (!hasLiveTraffic(context.country)) return { traffic: null, trafficUnavailable: true };
-  const points = sampleTrafficPoints(context.routeCoords);
-  if (!points) return { traffic: null, trafficUnavailable: true };
+  const points = getTrafficSamplePoints(context.routeCoords);
+  if (points.length < 2) return { traffic: null, trafficUnavailable: true };
   try {
     const traffic = await getTrafficForTrip(points, context.departure, context.country);
     return { traffic, trafficUnavailable: false };

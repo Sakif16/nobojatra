@@ -15,6 +15,8 @@ import {
 } from "@/lib/provider-budget";
 import { getLocalClock, parseInstant } from "@/lib/trip-time";
 import { resolveTripTimeZone } from "@/lib/trip-time-zone";
+import { TRAFFIC_TTL_MS } from "@/lib/routing";
+import { createTtlCache } from "@/lib/ttl-cache";
 
 // The fields of TomTom's calculateRoute response that this module reads.
 // Everything is optional because the response is checked before use.
@@ -80,6 +82,7 @@ export type TrafficLegResult = {
 
 export type TripTrafficResult = {
   departureTime: string;
+  checkedAt: number;
 
   isPeakHour: boolean;
 
@@ -110,6 +113,19 @@ export type TripTrafficResult = {
 
     congestionLevel: CongestionLevel;
   };
+};
+
+// Keep one cache across the planner and fare route-handler bundles in the
+// same Node server. Keys carry only the inputs of the provider lookup.
+const scope = globalThis as typeof globalThis & {
+  nobojatraTraffic?: {
+    readings: ReturnType<typeof createTtlCache<TripTrafficResult>>;
+    pending: Map<string, Promise<TripTrafficResult>>;
+  };
+};
+const trafficCache = scope.nobojatraTraffic ??= {
+  readings: createTtlCache<TripTrafficResult>({ ttlMs: TRAFFIC_TTL_MS, maxEntries: 500 }),
+  pending: new Map<string, Promise<TripTrafficResult>>(),
 };
 
 export class TrafficServiceError extends Error {
@@ -603,9 +619,6 @@ export async function getTrafficForTrip(
   country: CountryCode
 ): Promise<TripTrafficResult> {
   /*
-   * Determine actual departure date.
-   */
-  /*
    * No provider call where there is nothing live to read. TomTom would answer
    * with a route and no delay, which every caller would take for light
    * traffic.
@@ -618,9 +631,34 @@ export async function getTrafficForTrip(
     );
   }
 
-  const departureDate =
-    getDepartureDate(departure);
+  const departureDate = getDepartureDate(departure);
+  const key = JSON.stringify([
+    country,
+    departure.mode === "scheduled" ? departureDate.toISOString() : "now",
+    points.map(({ lat, lng }) => [lat, lng]),
+  ]);
+  const cached = trafficCache.readings.get(key);
+  if (cached) return cached;
 
+  const pending = trafficCache.pending.get(key);
+  if (pending) return pending;
+
+  const lookup = readTripTraffic(points, departure, country, departureDate)
+    .then((reading) => {
+      trafficCache.readings.set(key, reading, reading.checkedAt);
+      return reading;
+    })
+    .finally(() => trafficCache.pending.delete(key));
+  trafficCache.pending.set(key, lookup);
+  return lookup;
+}
+
+async function readTripTraffic(
+  points: TrafficPoint[],
+  departure: DepartureOptions,
+  country: CountryCode,
+  departureDate: Date,
+): Promise<TripTrafficResult> {
   /*
    * Peak hours are judged on the clock where the trip starts.
    */
@@ -689,6 +727,8 @@ export async function getTrafficForTrip(
   return {
     departureTime:
       departureDate.toISOString(),
+
+    checkedAt: Date.now(),
 
     isPeakHour: isPeakHour(
       departureDate,

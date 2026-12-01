@@ -75,6 +75,8 @@ export type TrafficLegResult = {
 };
 export type TripTrafficResult = {
   departureTime: string;
+  /** When the provider finished returning this reading, in epoch milliseconds. */
+  checkedAt?: number;
   isPeakHour: boolean;
   /** The country whose peak-hour windows `isPeakHour` was judged against. */
   country: CountryCode;
@@ -86,13 +88,12 @@ export type TripTrafficResult = {
   };
 };
 
-/** Matches the badge colors already used for the traffic summary panel
- * (emerald/amber/orange/red), just as line-friendly hex values. */
+/** Route strokes group heavy and severe traffic into the same red band. */
 export const TRAFFIC_LEVEL_COLORS: Record<TrafficLevel, string> = {
-  low: "#059669",
-  moderate: "#d97706",
-  high: "#ea580c",
-  severe: "#dc2626",
+  low: "#22c55e",
+  moderate: "#facc15",
+  high: "#ef4444",
+  severe: "#ef4444",
 };
 
 export const TRAFFIC_LEVEL_LABELS: Record<TrafficLevel, string> = {
@@ -108,6 +109,7 @@ export const TRAFFIC_LEVEL_LABELS: Record<TrafficLevel, string> = {
  * traffic endpoint enforces on what it is sent.
  */
 export const MAX_TRAFFIC_SAMPLES = 10;
+export const TRAFFIC_TTL_MS = 2 * 60_000;
 
 /**
  * Picks the same evenly-spaced coordinate indices used to sample a route
@@ -127,6 +129,13 @@ export function getTrafficSampleIndices(
   return Array.from({ length: sampleCount }, (_, index) =>
     Math.round((index * (route.coords.length - 1)) / (sampleCount - 1))
   );
+}
+
+export function getTrafficSamplePoints(coords: RouteResult["coords"]): TrafficPoint[] {
+  return getTrafficSampleIndices({ coords }).map((index) => {
+    const [lat, lng] = coords[index];
+    return { lat, lng };
+  });
 }
 
 type RoutesApiResponse =

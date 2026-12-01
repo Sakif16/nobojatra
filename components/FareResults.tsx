@@ -38,7 +38,7 @@ import {
 import type { RankingSummary, RiskBasis, TravelPriority } from '@/lib/ranking-core'
 import { describeCloseCall, describeFareOverlap, describeRanking, describeRankingDetails, describeTimeExclusion, explainRide } from '@/lib/ranking-text'
 import { requestJson, toRequestFailure } from '@/lib/request-error'
-import { ROUTE_COLORS, type LatLng, type RouteResult } from '@/lib/routing'
+import { ROUTE_COLORS, TRAFFIC_LEVEL_LABELS, type LatLng, type RouteResult, type TripTrafficResult } from '@/lib/routing'
 import { useLoad } from '@/lib/use-load'
 import {
   FORECAST_ADVISORY,
@@ -135,6 +135,7 @@ interface FareMapPoint extends LatLng {
 interface FareMap {
   origin: FareMapPoint | null
   destination: FareMapPoint | null
+  traffic?: TripTrafficResult | null
   stops: FareMapPoint[]
   route: {
     id: string
@@ -319,6 +320,7 @@ export default function FareResults({ tripHistoryId, routeId }: {
   const results = Array.isArray(data?.results) ? data.results : NO_RESULTS
   const trip = data?.trip ?? null
   const map = data?.map ?? null
+  const traffic = map?.traffic ?? null
   const weather = data?.weather ?? null
   const weatherUnavailable = Boolean(data?.weatherUnavailable)
   const timeZone = data?.timeZone ?? COUNTRY_CONFIG[country].timeZone
@@ -489,10 +491,16 @@ export default function FareResults({ tripHistoryId, routeId }: {
               <AlertTriangle className="mt-px size-3.5 shrink-0 text-primary" aria-hidden />
               <span>This route includes tolls. Fare estimates may not include them, and a driver may take another route.</span>
             </p>}
-            {!loading && trafficUnavailable && <p className="mt-2 flex items-start gap-1.5 text-xs text-muted-foreground">
-              <TrafficCone className="mt-px size-3.5 shrink-0" aria-hidden />
-              <span>{describeTrafficUnavailable(country, features)} Fares include no traffic adjustment.</span>
-            </p>}
+            {!loading && (traffic || trafficUnavailable) && (
+              <p className="mt-2 flex items-start gap-1.5 text-xs text-muted-foreground">
+                <TrafficCone className="mt-px size-3.5 shrink-0" aria-hidden />
+                {traffic ? (
+                  <span>{TRAFFIC_LEVEL_LABELS[traffic.totals.congestionLevel]} · {Math.ceil(traffic.totals.durationInTrafficSec / 60)} min drive time with traffic</span>
+                ) : (
+                  <span>{describeTrafficUnavailable(country, features)} Fares include no traffic adjustment.</span>
+                )}
+              </p>
+            )}
           </div>
           <div ref={regionRef} tabIndex={-1} className="flex flex-col gap-4 outline-none">
           {loading ? <SkeletonRows label="Calculating fares…" /> : failure ? (
@@ -624,7 +632,11 @@ export default function FareResults({ tripHistoryId, routeId }: {
           </>}
           </div>
         </>}
-        map={canShowMap && map?.origin && map?.destination ? <RouteMap square choreographed country={country} origin={map.origin} destination={map.destination} stops={map.stops} routes={mapRoutes} activeRouteId={map.route.id} overlayReserve={selectedOption ? MAP_OVERLAY_RESERVE : null} /> : <div className="flex h-full items-center justify-center bg-muted text-sm text-muted-foreground">{loading ? 'Loading map…' : failure ? 'The map could not be loaded.' : 'Map unavailable for this trip.'}</div>}
+        map={canShowMap && map?.origin && map?.destination ? (
+          <RouteMap square choreographed country={country} origin={map.origin} destination={map.destination}
+            stops={map.stops} routes={mapRoutes} activeRouteId={map.route.id} traffic={traffic}
+            overlayReserve={selectedOption ? MAP_OVERLAY_RESERVE : null} />
+        ) : <div className="flex h-full items-center justify-center bg-muted text-sm text-muted-foreground">{loading ? 'Loading map…' : failure ? 'The map could not be loaded.' : 'Map unavailable for this trip.'}</div>}
         overlay={selectedOption && <section aria-label="Selected fare details" className="planner-fade-up">
           <Panel className="bg-card/95 shadow-lg backdrop-blur">
             <h2 className="text-base font-semibold text-foreground">{selectedOption.displayName}</h2>

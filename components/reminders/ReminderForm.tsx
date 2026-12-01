@@ -6,6 +6,7 @@ import { useServerFeatures } from "@/components/features/FeatureProvider";
 import { buttonVariants } from "@/components/ui/button";
 import Chip from "@/components/ui/chip";
 import { fieldClassName } from "@/components/ui/field-styles";
+import SelectField from "@/components/ui/select-field";
 import LoadError from "@/components/ui/load-error";
 import { SkeletonRows } from "@/components/ui/skeleton";
 import StatusMessage from "@/components/ui/status-message";
@@ -229,19 +230,18 @@ function Fields({ kind, targetId, timeZone, departureAt, reminder, focusPanel }:
 
       <div>
         <label htmlFor={leadId} className="mb-1 block text-xs font-medium text-foreground">Remind me</label>
-        <select
+        <SelectField
           id={leadId}
           value={lead}
           disabled={tooLate}
           onChange={(event) => change(() => setChosenLead(Number(event.target.value) as LeadMinutes))}
-          className={fieldClassName(false, "w-auto max-w-full py-2.5 pr-8 text-base sm:text-sm min-h-11")}
         >
           {LEAD_MINUTES.map((minutes) => (
             <option key={minutes} value={minutes} disabled={!usable.includes(minutes)}>
               {formatMinutes(minutes)} before{usable.includes(minutes) ? "" : " (too late)"}
             </option>
           ))}
-        </select>
+        </SelectField>
       </div>
 
       <div>

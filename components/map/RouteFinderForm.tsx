@@ -6,7 +6,6 @@ import {
   ArrowUp,
   ArrowUpDown,
   Camera,
-  ChevronDown,
   LocateFixed,
   Minus,
   Plus,
@@ -31,6 +30,7 @@ import { formatLocalDateTime } from "@/lib/trip-time";
 import { useCountry } from "@/components/country/CountryProvider";
 import { buttonVariants } from "@/components/ui/button";
 import Chip from "@/components/ui/chip";
+import SelectField from "@/components/ui/select-field";
 import StatusMessage from "@/components/ui/status-message";
 import { fieldClassName } from "@/components/ui/field-styles";
 import { isConfigured } from "@/lib/env";
@@ -574,23 +574,19 @@ export default function RouteFinderForm({
       </div>
 
       <div className="grid grid-cols-2 gap-2">
-        <label className="relative min-w-0">
-          <span className="sr-only">Departure time</span>
-          <select value={mode} onChange={(event) => {
-            const nextMode = event.target.value as "now" | "schedule";
-            if (nextMode === "schedule") {
-              const now = Date.now();
-              setClock(now);
-              if (!scheduledTime) setScheduledTime(getScheduleBounds(now, timeZones).initial);
-            }
-            setMode(nextMode);
-          }} className="h-12 w-full cursor-pointer appearance-none rounded-xl border border-input bg-background/60 pl-3 pr-9 text-sm font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
-            <option value="now">Leave now</option>
-            <option value="schedule">Schedule</option>
-          </select>
-          <ChevronDown size={14} aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-        </label>
-        <Chip buttonProps={{ onClick: addStop, disabled: stops.length >= MAX_STOPS }} className="flex h-12 min-w-0 items-center justify-between gap-2 rounded-xl border-input bg-background/60 px-3 text-sm font-medium text-foreground">
+        <SelectField aria-label="Departure time" value={mode} onChange={(event) => {
+          const nextMode = event.target.value as "now" | "schedule";
+          if (nextMode === "schedule") {
+            const now = Date.now();
+            setClock(now);
+            if (!scheduledTime) setScheduledTime(getScheduleBounds(now, timeZones).initial);
+          }
+          setMode(nextMode);
+        }}>
+          <option value="now">Leave now</option>
+          <option value="schedule">Schedule</option>
+        </SelectField>
+        <Chip buttonProps={{ onClick: addStop, disabled: stops.length >= MAX_STOPS }} className="flex h-11 min-w-0 items-center justify-between gap-2 rounded-xl border-input bg-background/60 px-3 text-sm font-medium text-foreground">
           Stops ({stops.length}/{MAX_STOPS}) <Plus size={14} aria-hidden="true" className="shrink-0 text-muted-foreground" />
         </Chip>
       </div>

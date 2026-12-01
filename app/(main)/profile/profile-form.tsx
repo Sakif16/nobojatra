@@ -18,6 +18,7 @@ import StatusMessage from "@/components/ui/status-message";
 import PageContainer from "@/components/ui/page-container";
 import Panel from "@/components/ui/panel";
 import Chip from "@/components/ui/chip";
+import SelectField from "@/components/ui/select-field";
 import ListRow from "@/components/ui/list-row";
 import { placeAfterTextChange, savedPlaceDraftError } from "@/lib/profile-place-draft";
 import { Dialog } from "@base-ui/react/dialog";
@@ -324,18 +325,18 @@ export default function ProfileForm({ initialUser, initialProfile }: ProfileForm
             <label htmlFor="country" className="mb-2 block text-sm font-medium">
               Country
             </label>
-            <select
+            <SelectField
               id="country"
               value={country}
               onChange={(event) => setCountry(event.target.value as CountryCode)}
-              className={fieldClassName(false, "h-11 py-0")}
+              className="w-full"
             >
               {COUNTRY_OPTIONS.map((code) => (
                 <option key={code} value={code}>
                   {COUNTRY_CONFIG[code].label}
                 </option>
               ))}
-            </select>
+            </SelectField>
             {/* Naming the consequences here rather than in a tooltip: this is
                 the one control that changes which places are searchable, which
                 services appear and what currency fares are quoted in. */}
