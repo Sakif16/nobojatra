@@ -61,6 +61,7 @@ type TripValidationResponse =
 type Props = {
   plannerHeader?: React.ReactNode;
   defaultPassengerCount?: number;
+  defaultDepartureMode?: RouteFormValues["departureMode"];
   /** Feature information shown below Plan Again. */
   aside?: React.ReactNode;
   /** Home/Work/custom shortcuts shown when origin or destination is empty. */
@@ -122,7 +123,7 @@ export default function MapDashboardSection(props: Props) {
   // new planner too.
   const restoring = props.initialResults
     ? `${props.initialResults.tripHistoryId}:${props.initialResults.selectedRouteId}`
-    : props.restoreError ? "restore-error" : "";
+    : props.restoreError ? "restore-error" : props.defaultDepartureMode ?? "now";
 
   return <Planner key={`${country}:${restoring}`} {...props} />;
 }
@@ -130,6 +131,7 @@ export default function MapDashboardSection(props: Props) {
 function Planner({
   plannerHeader,
   defaultPassengerCount,
+  defaultDepartureMode,
   aside,
   savedPlaces,
   frequentTrips,
@@ -445,6 +447,7 @@ function Planner({
             onInputChange={clearResults}
             loading={loading}
             defaultPassengerCount={defaultPassengerCount}
+            defaultDepartureMode={defaultDepartureMode}
             initialValues={restoredTrip?.values ?? null}
             submitLabel="Find best route"
             savedPlaces={savedPlaces}

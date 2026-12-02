@@ -9,6 +9,7 @@ import type { RestoredPlannerTrip } from "@/lib/planner-restore";
 
 type Props = {
   defaultPassengerCount: number;
+  defaultDepartureMode?: RouteFormValues["departureMode"];
   savedPlaces: SavedPlaceOption[];
   frequentTrips: FrequentTripCard[];
   tripToPlan?: RouteFormValues | null;
@@ -24,6 +25,7 @@ type Props = {
  */
 export default function HomeContent({
   defaultPassengerCount,
+  defaultDepartureMode,
   savedPlaces,
   frequentTrips,
   tripToPlan,
@@ -35,6 +37,7 @@ export default function HomeContent({
       <MapDashboardSection
         plannerHeader={plannerHeader}
         defaultPassengerCount={defaultPassengerCount}
+        defaultDepartureMode={defaultDepartureMode}
         savedPlaces={savedPlaces}
         aside={<SuggestionTiles />}
         frequentTrips={frequentTrips}

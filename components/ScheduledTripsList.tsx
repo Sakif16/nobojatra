@@ -29,6 +29,8 @@ type Props = {
   trips: ScheduledTripListItem[];
 };
 
+const SCHEDULE_PLANNER_HREF = "/?departureMode=scheduled";
+
 function formatMinutes(min: number | null) {
   if (min == null) return "Not available";
   if (min < 60) return `${Math.round(min)} min`;
@@ -76,8 +78,8 @@ function getPrimaryAction(trip: ScheduledTripListItem) {
 export default function ScheduledTripsList({ trips }: Props) {
   return (
     <PageContainer>
-      <div className="mb-6"><PageHeader title="Scheduled trips" back={{ href: "/", label: "Back to planner" }} subtitle="Upcoming planned departures. These are plans, not bookings." /></div>
-      {trips.length === 0 ? <EmptyState icon={<CalendarClock className="size-8" />} title="No upcoming trips" description="Scheduled route searches will appear here once their departure time is in the future." action={<Link href="/" className={buttonVariants({ size: "md", className: "mt-2" })}>Plan a trip</Link>} /> : (
+      <div className="mb-6"><PageHeader title="Scheduled trips" back={{ href: SCHEDULE_PLANNER_HREF, label: "Back to planner" }} subtitle="Upcoming planned departures. These are plans, not bookings." /></div>
+      {trips.length === 0 ? <EmptyState icon={<CalendarClock className="size-8" />} title="No upcoming trips" description="Scheduled route searches will appear here once their departure time is in the future." action={<Link href={SCHEDULE_PLANNER_HREF} className={buttonVariants({ size: "md", className: "mt-2" })}>Plan a trip</Link>} /> : (
         <RemindersProvider>
         <div className="space-y-4">
           <CalendarLimits className="text-xs text-muted-foreground" />
