@@ -11,6 +11,7 @@ type Props = {
   userName: string;
   upcomingCount: number;
   defaultPassengerCount: number;
+  defaultDepartureMode?: RouteFormValues["departureMode"];
   savedPlaces: SavedPlaceOption[];
   frequentTrips: FrequentTripCard[];
   /** A saved trip to open the planner with, from "Plan this trip". */
@@ -23,6 +24,7 @@ export default function AuthedHome({
   userName,
   upcomingCount,
   defaultPassengerCount,
+  defaultDepartureMode,
   savedPlaces,
   frequentTrips,
   tripToPlan,
@@ -38,6 +40,7 @@ export default function AuthedHome({
     <main className="flex-1">
       <HomeContent
         defaultPassengerCount={defaultPassengerCount}
+        defaultDepartureMode={defaultDepartureMode}
         savedPlaces={savedPlaces}
         frequentTrips={frequentTrips}
         tripToPlan={tripToPlan}

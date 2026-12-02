@@ -81,6 +81,8 @@ type Props = {
   loadingLabel?: string;
   /** Comes from the signed-in user's saved travel defaults. */
   defaultPassengerCount?: number;
+  /** Departure mode for a new trip with no restored details. */
+  defaultDepartureMode?: RouteFormValues["departureMode"];
   /** Replays a trip picked from a "Plan Again" card. */
   initialValues?: RouteFormValues | null;
   /** Home/Work/custom shortcuts shown when origin or destination is empty. */
@@ -136,6 +138,7 @@ export default function RouteFinderForm({
   submitLabel = "Find Best Route",
   loadingLabel = "Finding routes…",
   defaultPassengerCount = 2,
+  defaultDepartureMode = "now",
   initialValues,
   savedPlaces,
   collapsed = false,
@@ -165,7 +168,7 @@ export default function RouteFinderForm({
   const canAvoidTolls = hasTollInfo(country);
   const [avoidTolls, setAvoidTolls] = useState(canAvoidTolls && (initialValues?.avoidTolls ?? false));
   const [mode, setMode] = useState<"now" | "schedule">(
-    initialValues?.departureMode === "scheduled" ? "schedule" : "now"
+    (initialValues?.departureMode ?? defaultDepartureMode) === "scheduled" ? "schedule" : "now"
   );
   const [scheduledTime, setScheduledTime] = useState(
     initialValues?.scheduledLocal ?? ""

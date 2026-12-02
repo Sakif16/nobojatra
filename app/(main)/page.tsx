@@ -21,7 +21,7 @@ type SavedPlaceDoc = {
 export default async function Home({
   searchParams,
 }: {
-  searchParams: Promise<{ savedTrip?: string; tripHistoryId?: string; routeId?: string }>;
+  searchParams: Promise<{ savedTrip?: string; tripHistoryId?: string; routeId?: string; departureMode?: string | string[] }>;
 }) {
   const session = await getRequestSession();
 
@@ -85,9 +85,11 @@ export default async function Home({
 
   return (
     <AuthedHome
+      key={tripHistoryId && !routeId ? tripHistoryId : undefined}
       userName={session.user.name}
       upcomingCount={upcomingCount}
       defaultPassengerCount={profile?.defaultPassengerCount ?? 1}
+      defaultDepartureMode={params.departureMode === "scheduled" ? "scheduled" : "now"}
       savedPlaces={savedPlaces}
       frequentTrips={frequentTrips}
       tripToPlan={tripToPlan}

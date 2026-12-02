@@ -104,3 +104,19 @@ test("Plan again on a scheduled trip with no route opens the planner with that t
   assert.match(page, /storedTrip\?\.country === country\s+\? storedTrip\.values/);
   assert.match(page, /restoreError=\{Boolean\(tripHistoryId \|\| routeId\) && tripFromLink\?\.country !== country\}/);
 });
+
+test("a new plan from Scheduled trips defaults to Schedule while restored trips use their saved mode", () => {
+  const read = (file) => fs.readFileSync(path.join(root, file), "utf8");
+  const scheduled = read("components/ScheduledTripsList.tsx");
+  assert.match(scheduled, /const SCHEDULE_PLANNER_HREF = "\/\?departureMode=scheduled"/);
+  assert.match(scheduled, /back=\{\{ href: SCHEDULE_PLANNER_HREF, label: "Back to planner" \}\}/);
+  assert.match(scheduled, /<Link href=\{SCHEDULE_PLANNER_HREF\}[^\n]+>Plan a trip<\/Link>/);
+  assert.match(
+    read("app/(main)/page.tsx"),
+    /defaultDepartureMode=\{params\.departureMode === "scheduled" \? "scheduled" : "now"\}/,
+  );
+  assert.match(
+    read("components/map/RouteFinderForm.tsx"),
+    /\(initialValues\?\.departureMode \?\? defaultDepartureMode\) === "scheduled" \? "schedule" : "now"/,
+  );
+});
