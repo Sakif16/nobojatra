@@ -1,7 +1,8 @@
 "use client";
 
+import { Dialog } from "@base-ui/react/dialog";
+import { ArrowLeft, History, Loader2, Plus, Route, Send, Square, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, History, Loader2, MessageCircle, Plus, Send, Square, X } from "lucide-react";
 import { useCountry } from "@/components/country/CountryProvider";
 import { useServerFeatures } from "@/components/features/FeatureProvider";
 import {
@@ -17,7 +18,7 @@ import {
 import type { CountryCode } from "@/lib/country-config";
 import { cn } from "@/lib/utils";
 import { getErrorMessage } from "@/lib/request-error";
-import { PlaceChoice, TripResult } from "./AssistantCards";
+import { AccountDetails, PlaceChoice, QuestionChoices, TripResult } from "./AssistantCards";
 import ChatList from "./ChatList";
 
 /**
@@ -87,7 +88,8 @@ function toEntries(messages: StoredMessage[]): Entry[] {
   return messages.flatMap((message): Entry[] => {
     if (message.role === "user") return [{ id: nextId++, kind: "user", text: message.text }];
     const cards: Entry[] = message.cards.map((card) => ({ id: nextId++, kind: "card", card, pricedAt: message.createdAt }));
-    const text: Entry[] = message.text
+    const shownAsQuestion = message.cards.some((card) => card.kind === "question" && card.question === message.text);
+    const text: Entry[] = message.text && !shownAsQuestion
       ? [message.error ? { id: nextId++, kind: "error", text: message.text } : { id: nextId++, kind: "assistant", text: message.text }]
       : [];
     return [...cards, ...text];
@@ -135,7 +137,7 @@ function AssistantPanel({ country, open, setOpen }: { country: CountryCode; open
   const abortRef = useRef<AbortController | null>(null);
   const loadVersion = useRef(0);
 
-  const loading = openingChat || (open && loadedFor !== country && !loadError);
+  const loading = openingChat || (loadedFor !== country && !loadError);
 
   // Resume the latest chat for this country when the panel opens, and again
   // after a country switch.
@@ -190,10 +192,9 @@ function AssistantPanel({ country, open, setOpen }: { country: CountryCode; open
     active?.abort();
   }, []);
 
-  function close() {
-    setOpen(false);
-    if (!busy) setLoadedFor(null);
-    buttonRef.current?.focus();
+  function changeOpen(nextOpen: boolean) {
+    if (nextOpen && !busy) setLoadedFor(null);
+    setOpen(nextOpen);
   }
 
   function retryLoad() {
@@ -322,6 +323,7 @@ function AssistantPanel({ country, open, setOpen }: { country: CountryCode; open
       }
 
       let completed = false;
+      let question: string | undefined;
       for await (const event of readEvents(response)) {
         if (abortRef.current !== controller) break;
         if (event.type === "conversation") {
@@ -340,11 +342,12 @@ function AssistantPanel({ country, open, setOpen }: { country: CountryCode; open
         } else if (event.type === "reset") {
           dropStreaming();
         } else if (event.type === "card") {
+          if (event.card.kind === "question") question = event.card.question;
           setEntries((current) => [...current, { id: nextId++, kind: "card", card: event.card, pricedAt: null }]);
         } else if (event.type === "reply") {
           // The cleaned reply replaces what was streamed.
           dropStreaming();
-          setEntries((current) => [...current, { id: nextId++, kind: "assistant", text: event.text }]);
+          if (event.text !== question) setEntries((current) => [...current, { id: nextId++, kind: "assistant", text: event.text }]);
         } else if (event.type === "suggestions") {
           setSuggestions(event.items);
         } else if (event.type === "error") {
@@ -393,17 +396,26 @@ function AssistantPanel({ country, open, setOpen }: { country: CountryCode; open
   }
 
   const [from, to] = EXAMPLES[country];
-  const examples = [`${from} to ${to} now`, `Cheapest ride from ${from} to ${to} for 3 people`, `${from} to ${to} tomorrow at 9am`];
+  const examples = [
+    "When is my next scheduled trip?",
+    "What are my saved Home and Work addresses?",
+    `Will it rain in ${from} tomorrow?`,
+    `Find a ride from ${from} to ${to}`,
+  ];
 
   return (
-    <>
-      {open && (
-        <section
-          role="dialog"
-          aria-modal="false"
-          aria-label="Trip assistant"
-          onKeyDown={(event) => { if (event.key === "Escape") close(); }}
-          className="fixed inset-x-0 bottom-0 z-[45] flex h-[85dvh] flex-col rounded-t-2xl border border-border bg-card shadow-2xl sm:inset-x-auto sm:right-5 sm:bottom-24 sm:h-[min(620px,calc(100dvh-8rem))] sm:w-[400px] sm:rounded-2xl"
+    <Dialog.Root open={open} onOpenChange={changeOpen} modal={false} disablePointerDismissal>
+      <Dialog.Portal>
+        <Dialog.Popup
+          initialFocus={() => view === "chat" && !loading && !loadError ? inputRef.current : true}
+          finalFocus={buttonRef}
+          inert={!open}
+          className={cn(
+            "fixed inset-x-0 bottom-0 z-[45] flex h-[85dvh] origin-bottom flex-col rounded-t-2xl border border-border bg-card shadow-2xl outline-none sm:inset-x-auto sm:right-5 sm:bottom-24 sm:h-[min(620px,calc(100dvh-8rem))] sm:w-[400px] sm:origin-bottom-right sm:rounded-2xl",
+            "motion-safe:transition-[opacity,translate,scale] motion-safe:duration-200 motion-safe:ease-out",
+            "motion-safe:data-[starting-style]:translate-y-5 motion-safe:data-[starting-style]:opacity-0 motion-safe:sm:data-[starting-style]:scale-[0.98]",
+            "motion-safe:data-[ending-style]:translate-y-5 motion-safe:data-[ending-style]:opacity-0 motion-safe:sm:data-[ending-style]:scale-[0.98]",
+          )}
         >
           <header className="flex items-center gap-1 border-b border-border px-3 py-2.5">
             {view === "list" ? (
@@ -411,9 +423,9 @@ function AssistantPanel({ country, open, setOpen }: { country: CountryCode; open
                 <ArrowLeft className="size-4" aria-hidden />
               </button>
             ) : (
-              <MessageCircle className="ml-1 size-4 text-primary" aria-hidden />
+              <Route className="ml-1 size-4 text-primary" aria-hidden />
             )}
-            <h2 className="ml-1 flex-1 text-sm font-semibold text-foreground">{view === "list" ? "Recent chats" : "Trip assistant"}</h2>
+            <Dialog.Title className="ml-1 flex-1 text-sm font-semibold text-foreground">{view === "list" ? "Recent chats" : "NoboJatra AI"}</Dialog.Title>
             {view === "chat" && (
               <button type="button" disabled={loading || busy} onClick={() => void showList()} className="flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50">
                 <History className="size-3.5" aria-hidden /> Recent
@@ -422,9 +434,9 @@ function AssistantPanel({ country, open, setOpen }: { country: CountryCode; open
             <button type="button" onClick={startOver} className="flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">
               <Plus className="size-3.5" aria-hidden /> New chat
             </button>
-            <button type="button" onClick={close} aria-label="Close trip assistant" className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground">
+            <Dialog.Close aria-label="Close NoboJatra AI" className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground">
               <X className="size-4" aria-hidden />
-            </button>
+            </Dialog.Close>
           </header>
 
           {view === "list" ? (
@@ -447,7 +459,7 @@ function AssistantPanel({ country, open, setOpen }: { country: CountryCode; open
               )}
               {!loading && !loadError && entries.length === 0 && !status && (
                 <div className="space-y-3">
-                  <p className="text-sm text-muted-foreground">Tell me where you&apos;re going, and I&apos;ll find routes and compare rides.</p>
+                  <p className="text-sm text-muted-foreground">Ask about your profile, trips, weather or traffic.</p>
                   <div className="flex flex-col items-start gap-2">
                     {examples.map((example) => (
                       <button key={example} type="button" onClick={() => void send(example)} className="rounded-full border border-border px-3 py-1.5 text-left text-xs text-foreground hover:bg-muted">
@@ -470,6 +482,20 @@ function AssistantPanel({ country, open, setOpen }: { country: CountryCode; open
                 if (entry.card.kind === "place-choice") {
                   return <PlaceChoice key={entry.id} card={entry.card} onPick={pickPlace} disabled={busy} />;
                 }
+                if (entry.card.kind === "account-details") {
+                  return <AccountDetails key={entry.id} card={entry.card} />;
+                }
+                if (entry.card.kind === "question") {
+                  return (
+                    <QuestionChoices
+                      key={entry.id}
+                      card={entry.card}
+                      onAnswer={(answer) => { inputRef.current?.focus(); void send(answer); }}
+                      onWrite={() => inputRef.current?.focus()}
+                      disabled={busy || entry.id !== entries.at(-1)?.id}
+                    />
+                  );
+                }
                 const card = entry.card;
                 const focusTrip = { tripHistoryId: card.tripHistoryId, routeId: card.routeId };
                 return (
@@ -479,8 +505,9 @@ function AssistantPanel({ country, open, setOpen }: { country: CountryCode; open
                     pricedAt={entry.pricedAt}
                     onRoute={(number) => void send(`Show the fares for route ${number}.`, { focusTrip })}
                     onRefresh={() => void send("Refresh the fares for this trip.", { focusTrip })}
+                    onCompare={() => void send("Compare this trip's options for price, comfort, speed and distance.", { focusTrip })}
                     onPick={pickPlace}
-                    onNavigate={close}
+                    onNavigate={() => setOpen(false)}
                     disabled={busy}
                   />
                 );
@@ -507,7 +534,7 @@ function AssistantPanel({ country, open, setOpen }: { country: CountryCode; open
             onSubmit={(event) => { event.preventDefault(); if (busy) stop(); else void send(input); }}
           >
             <div className="flex items-end gap-2">
-              <label htmlFor="assistant-input" className="sr-only">Message the trip assistant</label>
+              <label htmlFor="assistant-input" className="sr-only">Message NoboJatra AI</label>
               <textarea
                 id="assistant-input"
                 ref={inputRef}
@@ -523,7 +550,7 @@ function AssistantPanel({ country, open, setOpen }: { country: CountryCode; open
                     if (!busy) void send(input);
                   }
                 }}
-                placeholder="e.g. Home to work at 6pm, 2 people"
+                placeholder="Ask NoboJatra AI…"
                 className="max-h-28 min-h-10 flex-1 resize-none rounded-xl border border-input bg-background/60 px-3 py-2.5 text-sm text-foreground outline-none placeholder:text-muted-foreground focus:border-ring disabled:opacity-60"
               />
               {busy ? (
@@ -538,23 +565,25 @@ function AssistantPanel({ country, open, setOpen }: { country: CountryCode; open
             </div>
             <p className="mt-2 text-[10px] text-muted-foreground">Chats are saved to your account for 30 days. Messages are processed by Ollama Cloud. Fares are estimates.</p>
           </form>
-        </section>
-      )}
+        </Dialog.Popup>
+      </Dialog.Portal>
 
-      <button
+      <Dialog.Trigger
         ref={buttonRef}
-        type="button"
-        onClick={() => (open ? close() : setOpen(true))}
-        aria-expanded={open}
-        aria-label={open ? "Close trip assistant" : "Ask NoboJatra"}
-        title="Ask NoboJatra"
+        aria-label={open ? "Close NoboJatra AI" : "Open NoboJatra AI"}
+        title="NoboJatra AI"
         className={cn(
           "fixed right-4 bottom-4 z-[45] flex size-14 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg transition-colors hover:bg-primary/90 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none sm:right-5 sm:bottom-5",
           open && "max-sm:hidden",
         )}
       >
-        {open ? <X className="size-6" aria-hidden /> : <MessageCircle className="size-6" aria-hidden />}
-      </button>
-    </>
+        {open ? <X className="size-6" aria-hidden /> : (
+          <span className="flex flex-col items-center gap-0.5" aria-hidden>
+            <Route className="size-6" />
+            <span className="text-[10px] leading-none font-bold">AI</span>
+          </span>
+        )}
+      </Dialog.Trigger>
+    </Dialog.Root>
   );
 }

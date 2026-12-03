@@ -4,6 +4,7 @@ import { buildSystemPrompt } from "@/lib/assistant/prompt";
 import type { SavedPlace } from "@/lib/assistant/places";
 import { runTool, TOOL_DEFINITIONS, type ToolDeps } from "@/lib/assistant/tools";
 import { suggestNextSteps } from "@/lib/assistant/followups";
+import { ASK_QUESTION_TOOL } from "@/lib/assistant/questions";
 import type { AssistantCard, AssistantContext, AssistantEvent, AssistantMessage, Suggestion, TripCard } from "@/lib/assistant/types";
 
 /**
@@ -17,7 +18,6 @@ import type { AssistantCard, AssistantContext, AssistantEvent, AssistantMessage,
 export const MAX_MODEL_CALLS = 4;
 export const MAX_TOOL_CALLS_PER_STEP = 2;
 export const TURN_DEADLINE_MS = 45_000;
-const MAX_REPLY_CHARS = 600;
 
 export type TurnProfile = {
   country: CountryCode;
@@ -40,15 +40,14 @@ export type TurnResult = {
 const MAX_REPLY_SENTENCES = 2;
 
 /**
- * Plain text only, and short: the cards carry the detail.
+ * Plain text only, with extra room for answers without a route card.
  *
  * Drops reasoning blocks and stray tool-call markup (glm-5.3-flash sometimes
  * leaves fragments such as `</arg_value>` in its text), markdown emphasis,
- * headings and list bullets, then keeps the first two sentences — the model
- * does not always keep to the two-sentence rule it is given. Sentences end in
+ * headings and list bullets, then keeps a bounded number of sentences. Sentences end in
  * ".", "!", "?" or the Bangla "।".
  */
-export function cleanReply(text: string) {
+export function cleanReply(text: string, maxSentences = MAX_REPLY_SENTENCES) {
   const flat = text
     .replace(/<think>[\s\S]*?<\/think>/gi, "")
     .replace(/<\/?[a-z_][a-z0-9_]*(\s[^>]*)?>/gi, "")
@@ -59,9 +58,9 @@ export function cleanReply(text: string) {
   // A sentence ends at punctuation followed by a space, so "10.5 km" and
   // "৳289.50" stay whole.
   const sentences = flat.split(/(?<=[.!?।])\s+/).map((sentence) => sentence.trim()).filter(Boolean);
-  const short = sentences.slice(0, MAX_REPLY_SENTENCES).join(" ") || flat;
-
-  return short.length > MAX_REPLY_CHARS ? `${short.slice(0, MAX_REPLY_CHARS - 1).trimEnd()}…` : short;
+  const short = sentences.slice(0, maxSentences).join(" ") || flat;
+  const maxChars = maxSentences === MAX_REPLY_SENTENCES ? 600 : 1_200;
+  return short.length > maxChars ? `${short.slice(0, maxChars - 1).trimEnd()}…` : short;
 }
 
 export async function runAssistantTurn({
@@ -98,7 +97,7 @@ export async function runAssistantTurn({
     if (event.type === "card") {
       cards.push(event.card);
       if (event.card.kind === "trip") lastTrip = event.card;
-      if (event.card.kind === "place-choice") choiceAsked = true;
+      if (event.card.kind === "place-choice" || event.card.kind === "question") choiceAsked = true;
     }
     emit(event);
   };
@@ -106,7 +105,9 @@ export async function runAssistantTurn({
     deps,
     country: profile.country,
     defaultPassengers: profile.defaultPassengers,
+    priority: profile.priority,
     savedPlaces: profile.savedPlaces,
+    now,
     state,
     emit: track,
     signal,
@@ -120,7 +121,7 @@ export async function runAssistantTurn({
         now,
         defaultPassengers: profile.defaultPassengers,
         priority: profile.priority,
-        savedPlaceLabels: profile.savedPlaces.map((place) => place.label),
+        savedPlaces: profile.savedPlaces,
         currentTrip: state.currentTrip,
       }),
     },
@@ -154,11 +155,14 @@ export async function runAssistantTurn({
     usage.output += result.usage.output;
 
     if (result.toolCalls.length === 0) {
-      reply = cleanReply(result.content);
+      const comparisonShown = cards.some((card) => card.kind === "trip" && card.comparison);
+      reply = cleanReply(result.content, lastTrip && !comparisonShown ? MAX_REPLY_SENTENCES : 6);
       break;
     }
 
-    const calls = result.toolCalls.slice(0, MAX_TOOL_CALLS_PER_STEP);
+    // A clarification pauses the turn before any other requested tool runs.
+    const question = result.toolCalls.find((call) => call.name === ASK_QUESTION_TOOL.function.name);
+    const calls = question ? [question] : result.toolCalls.slice(0, MAX_TOOL_CALLS_PER_STEP);
     messages.push({
       role: "assistant",
       content: result.content,
@@ -186,7 +190,7 @@ export async function runAssistantTurn({
 
   const finalReply = reply || (cards.length > 0
     ? "Here is what I found."
-    : "Sorry, I could not work that out. Try telling me where you are starting from and where you are going.");
+    : "I couldn’t complete that lookup. Try asking about one account detail, trip or location at a time.");
   // The cleaned reply replaces whatever was streamed.
   emit({ type: "reply", text: finalReply });
 

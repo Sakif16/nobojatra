@@ -6,7 +6,7 @@ import { ProviderBudgetError, spendProviderBudget } from "@/lib/provider-budget"
 const DEFAULT_OPENWEATHER_BASE_URL = "https://api.openweathermap.org/data/2.5";
 const WEATHER_CACHE_TTL_MS = 10 * 60 * 1000;
 const WEATHER_COORDINATE_PRECISION = 3;
-const WEATHER_CACHE_SCHEMA_VERSION = 4;
+const WEATHER_CACHE_SCHEMA_VERSION = 5;
 // A forecast is revised a few times a day, so it can be kept longer than a
 // current reading, and one download covers every departure at that point.
 const FORECAST_CACHE_TTL_MS = 30 * 60 * 1000;
@@ -40,6 +40,9 @@ export type NormalizedWeather = {
   forecastFor: string | null;
   conditionDescription: string | null;
   temperatureCelsius: number;
+  feelsLikeCelsius: number | null;
+  humidityPercent: number | null;
+  precipitationChancePercent: number | null;
   precipitationMmPerHour: number;
   windKmh: number;
   visibilityMeters: number | null;
@@ -86,7 +89,10 @@ type OpenWeatherCurrentResponse = {
   weather?: { description?: unknown }[];
   main?: {
     temp?: unknown;
+    feels_like?: unknown;
+    humidity?: unknown;
   };
+  pop?: unknown;
   visibility?: unknown;
   wind?: {
     speed?: unknown;
@@ -326,6 +332,9 @@ function normalizeWeatherResponse(
 ): NormalizedWeather {
   const windMetersPerSecond = toFiniteNumber(payload.wind?.speed);
   const temperatureCelsius = toFiniteNumber(payload.main?.temp);
+  const feelsLikeCelsius = toFiniteNumber(payload.main?.feels_like);
+  const humidity = toFiniteNumber(payload.main?.humidity);
+  const precipitationChance = toFiniteNumber(payload.pop);
   const visibilityMeters = toFiniteNumber(payload.visibility);
   const observedUnixSeconds = toFiniteNumber(payload.dt);
   const description = payload.weather?.[0]?.description;
@@ -348,6 +357,11 @@ function normalizeWeatherResponse(
     forecastFor: kind === "forecast" ? entryTime : null,
     conditionDescription: typeof description === "string" ? description.trim() || null : null,
     temperatureCelsius: Math.round(temperatureCelsius * 10) / 10,
+    feelsLikeCelsius: feelsLikeCelsius === null ? null : Math.round(feelsLikeCelsius * 10) / 10,
+    humidityPercent: humidity !== null && humidity >= 0 && humidity <= 100 ? humidity : null,
+    precipitationChancePercent: precipitationChance !== null && precipitationChance >= 0 && precipitationChance <= 1
+      ? Math.round(precipitationChance * 100)
+      : null,
     precipitationMmPerHour:
       getPrecipitationMmPerHour(payload.rain) +
       getPrecipitationMmPerHour(payload.snow),
@@ -536,6 +550,15 @@ async function fetchForecastEntries(point: WeatherPoint, now: number) {
  * The forecast for one moment at a point: the three-hour step nearest to it.
  * Throws when the moment is beyond what the forecast covers.
  */
+export async function fetchForecastForPeriod(point: WeatherPoint, start: Date, end: Date, now: number) {
+  if (!isValidWeatherPoint(point)) throw new WeatherServiceError("Weather point coordinates are invalid.");
+  const entries = await fetchForecastEntries(point, now);
+  return entries.filter((entry) => {
+    const at = Date.parse(entry.forecastFor ?? "");
+    return at >= Math.max(start.getTime(), now) && at < end.getTime();
+  });
+}
+
 export async function fetchForecastForPoint(
   point: WeatherPoint,
   at: Date,

@@ -5,6 +5,7 @@ import { DEFAULT_STOP_DWELL_MINUTES } from "@/lib/trip-input";
 import {
   decidePlace,
   lookupPlace,
+  modelPlaceName,
   normalizePlaceQuery,
   type PlaceLookup,
   type PlaceResolution,
@@ -13,6 +14,10 @@ import {
 } from "@/lib/assistant/places";
 import type { OllamaTool, ToolCall } from "@/lib/assistant/ollama";
 import { AssistantStopped } from "@/lib/assistant/ollama";
+import type { InformationSources } from "@/lib/assistant/information-data";
+import { INFORMATION_TOOLS, runInformationTool } from "@/lib/assistant/information-tools";
+import { ASK_QUESTION_TOOL, askQuestion } from "@/lib/assistant/questions";
+import { compareTripRoutes, TRIP_DECISIONS, type FareOption, type FaresBody } from "@/lib/assistant/trip-comparison";
 import { findLowest, findMostComfortable } from "@/lib/ranking-core";
 import type {
   AssistantEvent,
@@ -21,13 +26,14 @@ import type {
   RidePreference,
   RideSummary,
   TripCard,
+  TripComparison,
+  TripDecision,
   TripRouteSummary,
 } from "@/lib/assistant/types";
 
 /**
- * The two things the model can ask the app to do. Neither writes anything the
- * user did not ask for: planning a trip records it in trip history exactly as
- * the planner form does, and saving is left to buttons on the cards.
+ * Planning a trip records it in trip history exactly as the planner form
+ * does. Saved plans and account changes still require the app's own controls.
  *
  * Every number the user sees — distances, times, fares, ranks — comes from the
  * app's own endpoints, reached through `ToolDeps`. The model only gets a short
@@ -37,9 +43,10 @@ import type {
 export type EndpointResult = { status: number; body: unknown };
 
 export type ToolDeps = {
-  searchPlaces: (query: string) => Promise<{ ok: true; results: SearchResult[] } | { ok: false; message: string }>;
+  searchPlaces: (query: string, country?: CountryCode) => Promise<{ ok: true; results: SearchResult[] } | { ok: false; message: string }>;
   planRoutes: (payload: Record<string, unknown>) => Promise<EndpointResult>;
   getFares: (tripHistoryId: string, routeId: string) => Promise<EndpointResult>;
+  information: InformationSources;
 };
 
 export type ToolState = {
@@ -51,7 +58,9 @@ export type ToolContext = {
   deps: ToolDeps;
   country: CountryCode;
   defaultPassengers: number;
+  priority: string;
   savedPlaces: SavedPlace[];
+  now: Date;
   state: ToolState;
   emit: (event: AssistantEvent) => void;
   signal?: AbortSignal;
@@ -66,13 +75,19 @@ const MAX_STOPS = 6;
 const LOCAL_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
 const SHOWN_RIDES = 3;
 
+const DECISION_PARAM = {
+  type: "string",
+  enum: TRIP_DECISIONS,
+  description: "Recommendation goal: lowest estimated fare (budget), highest vehicle comfort rating (comfort), quickest route (fastest), least distance (shortest), the user's profile priority (priority), or compare all of those (overview).",
+};
+
 export const TOOL_DEFINITIONS: OllamaTool[] = [
   {
     type: "function",
     function: {
       name: "plan_trip",
       description:
-        "Plan a car-route trip in the user's country and price every ride option for it. Call this as soon as you know an origin and a destination. Places are plain text as the user said them (\"Dhanmondi\", \"home\", \"St Pancras\").",
+        "Use for planning a car trip or pricing a new itinerary in the user's country once you know its origin and destination. It records the search in History. For a traffic-only question, use get_traffic. Pass place names as the user said them.",
       parameters: {
         type: "object",
         properties: {
@@ -82,6 +97,7 @@ export const TOOL_DEFINITIONS: OllamaTool[] = [
           passengers: { type: "integer", minimum: 1, maximum: 8, description: "Number of passengers. Omit to use the user's default." },
           leave_at: { type: "string", description: "\"now\", or a local departure time as YYYY-MM-DDTHH:mm in the trip's country, up to 5 days ahead." },
           preference: { type: "string", enum: PREFERENCES, description: "How to order rides: best (overall ranking), cheapest, comfort, or seats." },
+          decision: DECISION_PARAM,
         },
         required: ["origin", "destination"],
       },
@@ -102,6 +118,16 @@ export const TOOL_DEFINITIONS: OllamaTool[] = [
       },
     },
   },
+  {
+    type: "function",
+    function: {
+      name: "compare_trip",
+      description: "Recommend or compare options for the trip already planned in this chat. Checks fares on all route alternatives, eligible ride comfort, estimated time with traffic where comparable, and distance. Use for 'which is cheaper, more comfortable, faster, shorter or best for me?' without creating another trip.",
+      parameters: { type: "object", properties: { decision: DECISION_PARAM } },
+    },
+  },
+  ...INFORMATION_TOOLS,
+  ASK_QUESTION_TOOL,
 ];
 
 const shortName = (label: string) => label.split(",")[0]?.trim() || label;
@@ -155,6 +181,7 @@ type PlanArgs = {
   passengers: number | null;
   leaveAt: string;
   preference: RidePreference;
+  decision?: TripDecision;
 };
 
 function text(value: unknown) {
@@ -194,33 +221,12 @@ export function validatePlanArgs(args: Record<string, unknown> | null): { ok: tr
     return { ok: false, message: "leave_at must be \"now\" or YYYY-MM-DDTHH:mm." };
   }
 
-  return { ok: true, value: { origin, destination, stops, passengers, leaveAt, preference: readPreference(args.preference) } };
+  const decision = TRIP_DECISIONS.find((value) => value === args.decision);
+  if (args.decision != null && !decision) return { ok: false, message: "Choose a valid trip decision goal." };
+  return { ok: true, value: { origin, destination, stops, passengers, leaveAt, preference: readPreference(args.preference), decision } };
 }
 
 // ── Fares → card rows ──
-
-type FareOption = {
-  provider: string;
-  vehicleType: string;
-  displayName: string;
-  maxPassengers: number;
-  comfortScore: number;
-  eligible: boolean;
-  weatherBlocked?: boolean;
-  restrictionReason?: string | null;
-  fare: { low: number; mid: number; high: number };
-  fareSource?: string;
-  ranking?: { rank: number; closeCall?: boolean } | null;
-};
-
-type FaresBody = {
-  success?: boolean;
-  message?: string;
-  country?: CountryCode;
-  results?: FareOption[];
-  weather?: { severityBand?: string; kind?: string } | null;
-  trafficUnavailable?: boolean;
-};
 
 function orderRides(options: FareOption[], preference: RidePreference) {
   const compare: Record<RidePreference, (a: FareOption, b: FareOption) => number> = {
@@ -289,36 +295,34 @@ function firstError(body: unknown, fallback: string) {
 }
 
 /** The short version the model talks about. The card carries the rest. */
-function summarize(card: TripCard, totalAvailable: number) {
+function summarize(card: TripCard, totalAvailable: number, savedPlaces: SavedPlace[]) {
+  const placeName = (label: string) => modelPlaceName(label, savedPlaces);
   return json({
     status: "ok",
-    from: shortName(card.origin.label),
-    to: shortName(card.destination.label),
-    stops: card.stops.map((stop) => shortName(stop.label)),
+    from: placeName(card.origin.label),
+    to: placeName(card.destination.label),
+    stops: card.stops.map((stop) => placeName(stop.label)),
     passengers: card.passengers,
     departure: card.departureLabel ?? "now",
     shown_route: card.routes.findIndex((route) => route.id === card.routeId) + 1,
-    routes: card.routes.map((route, index) => ({ route: index + 1, km: route.distanceKm, min: route.durationMin })),
-    rides_shown_in_card: card.rides.map((ride) => ({ name: ride.displayName, fare: ride.fareText, tags: ride.tags })),
+    routes: card.comparison ? undefined : card.routes.map((route, index) => ({ route: index + 1, km: route.distanceKm, min: route.durationMin })),
+    rides_shown_in_card: card.rides.map((ride) => ({ name: ride.displayName, fare: ride.fareText, comfort: ride.comfortScore, seats: ride.maxPassengers, tags: ride.tags })),
+    comparison: card.comparison,
     rides_available: totalAvailable,
     unavailable: card.unavailable.map((item) => item.displayName),
-    guessed_places: card.guessedPlaces.map((guess) => ({ asked: guess.query, used: shortName(guess.chosen.label) })),
+    guessed_places: card.guessedPlaces.map((guess) => ({ asked: guess.query, used: placeName(guess.chosen.label) })),
   });
 }
 
-async function priceTrip(context: ToolContext, trip: CurrentTrip, guessedPlaces: TripCard["guessedPlaces"]): Promise<ToolOutcome> {
-  if (context.signal?.aborted) throw new AssistantStopped();
-  context.emit({ type: "status", text: "Pricing rides…" });
-  const fares = await context.deps.getFares(trip.tripHistoryId, trip.routeId);
-  if (context.signal?.aborted) throw new AssistantStopped();
-  const body = (fares.body ?? {}) as FaresBody;
-  const country = body.country ?? context.country;
-
-  if (fares.status !== 200 || !Array.isArray(body.results)) {
-    return errorOutcome(firstError(body, "Fares could not be loaded for this trip."));
-  }
-
-  const built = buildRides(body, country, trip.passengers, trip.preference);
+function showTrip(
+  context: ToolContext,
+  trip: CurrentTrip,
+  guessedPlaces: TripCard["guessedPlaces"],
+  body: FaresBody | null,
+  comparison?: TripComparison,
+): ToolOutcome {
+  const country = body?.country ?? context.country;
+  const built = buildRides(body ?? {}, country, trip.passengers, trip.preference);
   const card: TripCard = {
     kind: "trip",
     tripHistoryId: trip.tripHistoryId,
@@ -334,12 +338,47 @@ async function priceTrip(context: ToolContext, trip: CurrentTrip, guessedPlaces:
     rides: built.rides,
     unavailable: built.unavailable,
     notes: built.notes,
+    ...(comparison ? { comparison, faresUnavailable: body === null } : {}),
     guessedPlaces,
   };
 
   context.state.currentTrip = trip;
   context.emit({ type: "card", card });
-  return { content: summarize(card, built.totalAvailable) };
+  return { content: summarize(card, built.totalAvailable, context.savedPlaces) };
+}
+
+function readFares(response: EndpointResult): FaresBody | null {
+  const body = response.body as FaresBody | null;
+  return response.status === 200 && body?.success !== false && Array.isArray(body?.results) ? body : null;
+}
+
+async function priceTrip(context: ToolContext, trip: CurrentTrip, guessedPlaces: TripCard["guessedPlaces"]): Promise<ToolOutcome> {
+  if (context.signal?.aborted) throw new AssistantStopped();
+  context.emit({ type: "status", text: "Pricing rides…" });
+  const response = await context.deps.getFares(trip.tripHistoryId, trip.routeId);
+  if (context.signal?.aborted) throw new AssistantStopped();
+  const body = readFares(response);
+  return body
+    ? showTrip(context, trip, guessedPlaces, body)
+    : errorOutcome(firstError(response.body, "Fares could not be loaded for this trip."));
+}
+
+async function compareTrip(context: ToolContext, trip: CurrentTrip, decision: TripDecision, guessedPlaces: TripCard["guessedPlaces"] = []) {
+  if (context.signal?.aborted) throw new AssistantStopped();
+  context.state.currentTrip = trip;
+  context.emit({ type: "status", text: "Comparing routes and rides…" });
+  const responses = await Promise.allSettled(trip.routes.map(({ id }) => context.deps.getFares(trip.tripHistoryId, id)));
+  if (context.signal?.aborted) throw new AssistantStopped();
+  const fares = responses.map((response) => response.status === "fulfilled" ? readFares(response.value) : null);
+  const country = fares.find((fare) => fare?.country)?.country ?? context.country;
+  const { comparison, preferredRouteNumber, rideSort } = compareTripRoutes(trip.routes, fares, country, decision, context.priority);
+  const currentIndex = trip.routes.findIndex((route) => route.id === trip.routeId);
+  const selectedIndex = preferredRouteNumber ? preferredRouteNumber - 1 : Math.max(0, currentIndex);
+  return showTrip(context, {
+    ...trip,
+    routeId: trip.routes[selectedIndex].id,
+    preference: rideSort ?? trip.preference,
+  }, guessedPlaces, fares[selectedIndex], comparison);
 }
 
 async function planTrip(args: Record<string, unknown> | null, context: ToolContext): Promise<ToolOutcome> {
@@ -433,7 +472,7 @@ async function planTrip(args: Record<string, unknown> | null, context: ToolConte
     durationMin: Number(route.durationMin),
   }));
 
-  return priceTrip(context, {
+  const trip: CurrentTrip = {
     tripHistoryId: data.tripHistoryId,
     routeId: routes[0].id,
     routes,
@@ -443,7 +482,8 @@ async function planTrip(args: Record<string, unknown> | null, context: ToolConte
     passengers,
     leaveAt: plan.leaveAt,
     preference: plan.preference,
-  }, guessedPlaces);
+  };
+  return plan.decision ? compareTrip(context, trip, plan.decision, guessedPlaces) : priceTrip(context, trip, guessedPlaces);
 }
 
 async function getFares(args: Record<string, unknown> | null, context: ToolContext): Promise<ToolOutcome> {
@@ -462,9 +502,20 @@ async function getFares(args: Record<string, unknown> | null, context: ToolConte
 }
 
 export async function runTool(call: ToolCall, context: ToolContext): Promise<ToolOutcome> {
+  if (call.name === ASK_QUESTION_TOOL.function.name) {
+    return askQuestion(context, call.arguments?.question, call.arguments?.options)
+      ?? errorOutcome("Provide one short question with at least two distinct answers, or ask the user to type the missing detail.");
+  }
   if (call.name === "plan_trip") return planTrip(call.arguments, context);
   if (call.name === "get_fares") return getFares(call.arguments, context);
-  return errorOutcome(`Unknown tool "${call.name}". Use plan_trip or get_fares.`);
+  if (call.name === "compare_trip") {
+    const trip = context.state.currentTrip;
+    if (!trip) return errorOutcome("There is no trip to compare yet. Ask for an origin and destination.");
+    const goal = call.arguments?.decision ?? "overview";
+    const decision = TRIP_DECISIONS.find((value) => value === goal);
+    return decision ? compareTrip(context, trip, decision) : errorOutcome("Choose a valid trip decision goal.");
+  }
+  return await runInformationTool(call, context) ?? errorOutcome(`Unknown tool "${call.name}".`);
 }
 
 export { normalizePlaceQuery };

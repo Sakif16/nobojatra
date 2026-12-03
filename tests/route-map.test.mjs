@@ -9,7 +9,7 @@ const map = fs.readFileSync(path.join(root, "components/map/RouteMap.tsx"), "utf
 const placeMarker = fs.readFileSync(path.join(root, "components/map/PlaceWeatherMarker.tsx"), "utf8");
 const css = fs.readFileSync(path.join(root, "app/globals.css"), "utf8");
 
-test("text placed in Leaflet's HTML cannot become markup", () => {
+test("escapeHtml preserves text when interpolated into HTML", () => {
   const { escapeHtml } = load("lib/escape-html.ts");
 
   assert.equal(
@@ -20,11 +20,6 @@ test("text placed in Leaflet's HTML cannot become markup", () => {
   assert.equal(escapeHtml(3), "3");
   assert.equal(escapeHtml(null), "");
   assert.equal(escapeHtml("Dhanmondi 27"), "Dhanmondi 27");
-
-  // The marker icon is the one place a raw HTML string is built.
-  assert.match(map, /\$\{escapeHtml\(label\)\}/);
-  assert.match(map, /\$\{escapeHtml\(name\)\}/);
-  assert.doesNotMatch(map, /planner-pin-name">\$\{name\}/);
 });
 
 test("each marker names its place, as text", () => {
@@ -32,9 +27,16 @@ test("each marker names its place, as text", () => {
   assert.match(map, /role="Destination"/);
   assert.match(placeMarker, /aria-label=\{name \? `\$\{role\}: \$\{name\}` : role\}/);
   assert.match(placeMarker, /<Popover.Title[^>]*>\{name \|\| role\}<\/Popover.Title>/);
-  assert.match(map, /<Tooltip>\{markerTitle\(`Stop \$\{i \+ 1\}`, s\)\}<\/Tooltip>/);
-  assert.match(map, /title=\{markerTitle\(`Stop \$\{i \+ 1\}`, s\)\}/);
-  assert.match(map, /alt=\{markerTitle\(`Stop \$\{i \+ 1\}`, s\)\}/);
+  assert.match(placeMarker, /className="planner-pin-name">\{name\}/);
+});
+
+test("numbered stops use the shared place card with their own location and access notes", () => {
+  const stopMarker = map.match(/<PlaceWeatherMarker\s+key=\{`stop-[\s\S]*?\/>/)?.[0];
+  assert.ok(stopMarker);
+  assert.match(stopMarker, /point=\{stop\}/);
+  assert.match(stopMarker, /role=\{`Stop \$\{stopNumber\}`\}/);
+  assert.match(stopMarker, /pinLabel=\{stopNumber\}/);
+  assert.match(stopMarker, /accessNotes=\{accessNotesFor\(stopNumber\)\}/);
 });
 
 test("the map can be brought back to the route, and refits when a stop changes", () => {

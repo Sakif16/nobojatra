@@ -61,6 +61,34 @@ test("Bangladesh traffic is refused before the provider is asked", async () => {
   });
 });
 
+test("a single road reading checks coverage, uses the provider speeds and caches the result", async () => {
+  const traffic = load("lib/traffic-service.ts");
+  const previous = { fetch: globalThis.fetch, key: process.env.TOMTOM_API_KEY };
+  const requests = [];
+  process.env.TOMTOM_API_KEY = "test-key";
+  globalThis.fetch = async (url) => {
+    requests.push(new URL(url));
+    return Response.json({ flowSegmentData: { currentSpeed: 20, freeFlowSpeed: 45, roadClosure: true, confidence: 0.9 } });
+  };
+
+  try {
+    await assert.rejects(traffic.getRoadTraffic(DHAKA_ROUTE[0], "BD"), { statusCode: 422 });
+    assert.equal(requests.length, 0);
+    const reading = await traffic.getRoadTraffic(LONDON_ROUTE[0], "UK");
+    assert.equal(reading.currentSpeedKmh, 20);
+    assert.equal(reading.freeFlowSpeedKmh, 45);
+    assert.equal(reading.roadClosed, true);
+    assert.equal(reading.confidence, 0.9);
+    assert.equal(requests[0].pathname, "/traffic/services/4/flowSegmentData/absolute/10/json");
+    assert.equal(requests[0].searchParams.get("point"), "51.50720,-0.12760");
+    assert.deepEqual(await traffic.getRoadTraffic(LONDON_ROUTE[0], "UK"), reading);
+    assert.equal(requests.length, 1);
+  } finally {
+    globalThis.fetch = previous.fetch;
+    if (previous.key === undefined) delete process.env.TOMTOM_API_KEY; else process.env.TOMTOM_API_KEY = previous.key;
+  }
+});
+
 test("peak hours still apply in Bangladesh, where they come from the clock", () => {
   const traffic = load("lib/traffic-service.ts");
   const sundayNine = { mode: "scheduled", scheduledAt: "2026-09-20T03:00:00.000Z" };

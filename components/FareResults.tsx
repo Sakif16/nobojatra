@@ -1,6 +1,6 @@
 'use client'
 
-import { AlertTriangle, Cloud, CloudOff, CloudRain, TrafficCone } from 'lucide-react'
+import { AlertTriangle, TrafficCone } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import dynamic from 'next/dynamic'
@@ -12,8 +12,7 @@ import {
   formatFare,
   type CountryCode,
 } from '@/lib/country-config'
-import type { ServerFeatures } from '@/lib/env'
-import { describeTrafficUnavailable, describeWeatherUnavailable } from '@/lib/feature-messages'
+import { describeTrafficUnavailable } from '@/lib/feature-messages'
 import { useServerFeatures } from '@/components/features/FeatureProvider'
 import FareFilterPanel from '@/components/fares/FareFilterPanel'
 import {
@@ -40,11 +39,6 @@ import { describeCloseCall, describeFareOverlap, describeRanking, describeRankin
 import { requestJson, toRequestFailure } from '@/lib/request-error'
 import { ROUTE_COLORS, TRAFFIC_LEVEL_LABELS, type LatLng, type RouteResult, type TripTrafficResult } from '@/lib/routing'
 import { useLoad } from '@/lib/use-load'
-import {
-  FORECAST_ADVISORY,
-  getWeatherReadingLabel,
-  WEATHER_SEVERITY_LIMITS,
-} from '@/lib/weather-reading'
 import { cn } from '@/lib/utils'
 import BackLink from "@/components/BackLink";
 import { buttonVariants } from "@/components/ui/button";
@@ -72,7 +66,6 @@ const SAVE_FALLBACK = 'Could not save this plan. Please try again.'
 // One empty list, so an unloaded page doesn't look like new results each time.
 const NO_RESULTS: FareOption[] = []
 
-type WeatherBand = 'low' | 'moderate' | 'severe'
 
 interface FareAdjustment {
   multiplier: number
@@ -116,18 +109,6 @@ interface FareTripSummary {
   tollShare?: number
 }
 
-interface FareWeather {
-  source: 'route_midpoint' | 'dhaka_fallback'
-  kind?: 'current' | 'forecast'
-  forecastFor?: string | null
-  temperatureCelsius: number
-  precipitationMmPerHour: number
-  windKmh: number
-  visibilityMeters: number | null
-  severityScore: number
-  severityBand: WeatherBand
-}
-
 interface FareMapPoint extends LatLng {
   label: string
 }
@@ -153,12 +134,11 @@ interface FaresApiResponse {
   results?: FareOption[]
   trip?: FareTripSummary
   map?: FareMap | null
-  weather?: FareWeather | null
-  weatherUnavailable?: boolean
+  /** The route weather reading, when there was one. */
+  weather?: object | null
   /** The live traffic reading, when there was one. */
   congestion?: object | null
   trafficUnavailable?: boolean
-  timeZone?: string
   /** How the options were compared, and whether they could be. */
   rankingSummary?: RankingSummary
   /** The priority from the user's profile. */
@@ -184,82 +164,6 @@ const PRIORITIES: Array<{ value: TravelPriority; label: string }> = [
 const getKey = (option: { provider: string; vehicleType: string }) => `${option.provider}-${option.vehicleType}`
 
 const STARS = (n: number) => '★'.repeat(n) + '☆'.repeat(5 - n)
-
-const WEATHER_STATS: { label: string; format: (weather: FareWeather) => string }[] = [
-  {
-    label: 'Temp',
-    format: (w) =>
-      Number.isFinite(w.temperatureCelsius) ? `${w.temperatureCelsius}°C` : '—',
-  },
-  { label: 'Rain', format: (w) => `${w.precipitationMmPerHour} mm/h` },
-  { label: 'Wind', format: (w) => `${w.windKmh} km/h` },
-  {
-    label: 'Visibility',
-    format: (w) =>
-      w.visibilityMeters == null
-        ? '—'
-        : w.visibilityMeters >= 1000
-          ? `${Math.round(w.visibilityMeters / 100) / 10} km`
-          : `${w.visibilityMeters} m`,
-  },
-]
-
-// `source` is a persisted enum whose "dhaka_fallback" value predates multi-
-// country support, so the stored name stays while the label names whichever
-// country's fallback point was actually used.
-function getWeatherSourceLabel(weather: FareWeather, country: CountryCode) {
-  return weather.source === 'route_midpoint'
-    ? 'route midpoint'
-    : `${COUNTRY_CONFIG[country].label} fallback`
-}
-
-function getWeatherTitle(
-  weather: FareWeather | null,
-  unavailable: boolean,
-  features: ServerFeatures,
-) {
-  if (unavailable) return describeWeatherUnavailable(features)
-  if (!weather) return null
-  // A forecast restricts nothing, so it is not titled as a restriction.
-  if (weather.kind === 'forecast') {
-    if (weather.severityBand === 'severe') return 'Severe weather forecast'
-    if (weather.severityBand === 'moderate') return 'Moderate weather forecast'
-    return 'Low weather impact forecast'
-  }
-  if (weather.severityBand === 'severe') return 'Severe weather restrictions'
-  if (weather.severityBand === 'moderate') return 'Moderate weather caution'
-  return 'Low weather impact'
-}
-
-/** Only the no-data case needs prose now — readings render as stats instead. */
-function getWeatherDescription(unavailable: boolean) {
-  return unavailable
-    ? 'Showing normal fare estimates without weather restrictions.'
-    : null
-}
-
-function getWeatherIcon(weather: FareWeather | null, unavailable: boolean) {
-  if (unavailable) return <CloudOff className="size-4" />
-  if (weather?.severityBand === 'severe') return <AlertTriangle className="size-4" />
-  if (weather?.severityBand === 'moderate') return <CloudRain className="size-4" />
-  return <Cloud className="size-4" />
-}
-
-function getWeatherClassName(weather: FareWeather | null, unavailable: boolean) {
-  if (unavailable) {
-    return 'border-border bg-muted/60 text-muted-foreground'
-  }
-
-  if (weather?.severityBand === 'severe') {
-    return 'border-destructive/30 bg-destructive/10 text-destructive'
-  }
-
-  if (weather?.severityBand === 'moderate') {
-    return 'border-primary/30 bg-primary/10 text-primary'
-  }
-
-  return 'border-border bg-card text-muted-foreground'
-}
 
 function scoreLabel(score: number) {
   if (!Number.isFinite(score)) return '0'
@@ -321,9 +225,6 @@ export default function FareResults({ tripHistoryId, routeId }: {
   const trip = data?.trip ?? null
   const map = data?.map ?? null
   const traffic = map?.traffic ?? null
-  const weather = data?.weather ?? null
-  const weatherUnavailable = Boolean(data?.weatherUnavailable)
-  const timeZone = data?.timeZone ?? COUNTRY_CONFIG[country].timeZone
   const trafficUnavailable = Boolean(data?.trafficUnavailable)
   const rankingSummary = data?.rankingSummary ?? null
   const features = useServerFeatures()
@@ -377,7 +278,7 @@ export default function FareResults({ tripHistoryId, routeId }: {
   const passengers = trip?.passengers ?? 1
   // Every ride that can be used for this trip, and those the filters keep.
   const available = results.filter((result) => result.eligible && !result.weatherBlocked)
-  const hasWeatherReading = weather !== null
+  const hasWeatherReading = data?.weather != null
   const activeFilters = getActiveFilters(available, view.filters, hasWeatherReading)
   const filterCount = countFilters(activeFilters)
   const kept = filterRides(available, activeFilters)
@@ -396,8 +297,6 @@ export default function FareResults({ tripHistoryId, routeId }: {
     ? `${shown.length} of ${available.length} rides`
     : `${available.length} ride${available.length === 1 ? '' : 's'}`
   const unavailable = results.filter((result) => !result.eligible || result.weatherBlocked)
-  const weatherTitle = getWeatherTitle(weather, weatherUnavailable, features)
-  const weatherDescription = getWeatherDescription(weatherUnavailable)
   // Only a ride that is shown can be selected, so a hidden one can't be saved.
   const selectedOption = shown.find((v) => getKey(v) === selected) ?? null
   // Whatever hid it, including the Back button, it stays deselected.
@@ -414,7 +313,7 @@ export default function FareResults({ tripHistoryId, routeId }: {
   // With too few rides shown to compare, the whole list says why time can't be.
   const timeExclusion = describeTimeExclusion(shown.length > 1 || !rankingSummary ? shownSummary : rankingSummary)
   const rankingBasis: RiskBasis = available.find((v) => v.ranking)?.ranking?.riskBasis
-    ?? (weather && data?.congestion ? 'weather_and_traffic' : weather ? 'weather' : data?.congestion ? 'traffic' : 'none')
+    ?? (hasWeatherReading && data?.congestion ? 'weather_and_traffic' : hasWeatherReading ? 'weather' : data?.congestion ? 'traffic' : 'none')
   const formatMoney = (amount: number) => formatAmount(amount, country)
   const closeCall = showRanking ? describeCloseCall(rankedRides, shownSummary, formatMoney) : null
   const fareOverlap = showRanking ? describeFareOverlap(rankedRides, shownSummary) : null
@@ -508,23 +407,6 @@ export default function FareResults({ tripHistoryId, routeId }: {
           ) : results.length === 0 ? (
             <EmptyState title="No fares available" description="We could not find any services for this trip. Try a different route or place." action={<Link href={`/?${new URLSearchParams({ tripHistoryId, routeId })}`} className={buttonVariants({ variant: 'outline', size: 'md', className: 'mt-2' })}>Change the trip</Link>} />
           ) : <>
-            {weatherTitle && <details className={cn('rounded-xl border px-3 py-2.5', getWeatherClassName(weather, weatherUnavailable))}>
-              <summary className="flex cursor-pointer list-none items-center gap-2 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                <span aria-hidden="true">{getWeatherIcon(weather, weatherUnavailable)}</span>
-                <span className="min-w-0 flex-1">{weatherTitle}</span>
-                {weather && <Pill className="border border-current/30 bg-transparent text-current tabular-nums">{weather.severityScore}/10</Pill>}
-                <span aria-hidden="true">⌄</span><span className="sr-only">Show weather details</span>
-              </summary>
-              {weather ? <>
-                <dl className="mt-3 grid grid-cols-2 gap-2 text-xs">
-                  {WEATHER_STATS.map((stat) => <div key={stat.label}><dt className="opacity-70">{stat.label}</dt><dd className="mt-0.5 font-medium tabular-nums">{stat.format(weather)}</dd></div>)}
-                </dl>
-                <p className="mt-2 text-xs opacity-80">{getWeatherReadingLabel(weather, timeZone)}, {weather.kind === 'forecast' ? 'for the' : 'measured at the'} {getWeatherSourceLabel(weather, country)}</p>
-                {weather.kind === 'forecast' && <p className="mt-1.5 text-xs opacity-80">{FORECAST_ADVISORY}</p>}
-                <p className="mt-1.5 text-xs opacity-80">{WEATHER_SEVERITY_LIMITS}</p>
-              </> : weatherDescription && <p className="mt-2 text-xs">{weatherDescription}</p>}
-            </details>}
-
             {available.length > 0 ? <>
               <div>
                 <h2 className="sr-only">Rides</h2>

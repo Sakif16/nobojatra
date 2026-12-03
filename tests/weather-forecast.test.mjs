@@ -21,7 +21,10 @@ const FORECAST = Array.from({ length: 40 }, (_, index) =>
   step(new Date(Date.parse("2026-10-12T09:00:00Z") + index * 3 * HOUR).toISOString()),
 );
 // A wet, windy step at 09:00 on the 14th.
-FORECAST[16] = step("2026-10-14T09:00:00Z", { rain: { "3h": 36 }, wind: { speed: 14 }, visibility: 900 });
+FORECAST[16] = step("2026-10-14T09:00:00Z", {
+  main: { temp: 29, feels_like: 32.24, humidity: 86 }, pop: 0.855,
+  rain: { "3h": 36 }, wind: { speed: 14 }, visibility: 900,
+});
 
 /** lib/weather with the provider replaced, and a record of what was asked for. */
 async function withProvider(body) {
@@ -86,6 +89,21 @@ test("one forecast download answers every departure at that point", async () => 
       assert.equal(reading.kind, "forecast");
     }
 
+    assert.deepEqual(requests, ["forecast"]);
+  });
+});
+
+test("a period forecast uses the shared cache, future steps and provider rain chances", async () => {
+  await withProvider(async (weather, requests) => {
+    const start = new Date("2026-10-14T00:00:00Z");
+    const end = new Date("2026-10-14T12:00:00Z");
+    const now = Date.parse("2026-10-14T07:00:00Z");
+    const readings = await weather.fetchForecastForPeriod(POINT, start, end, now);
+    assert.deepEqual(readings.map((reading) => reading.forecastFor), ["2026-10-14T09:00:00.000Z"]);
+    assert.equal(readings[0].humidityPercent, 86);
+    assert.equal(readings[0].feelsLikeCelsius, 32.2);
+    assert.equal(readings[0].precipitationChancePercent, 86);
+    assert.deepEqual(await weather.fetchForecastForPoint(POINT, new Date("2026-10-14T09:00:00Z"), now), readings[0]);
     assert.deepEqual(requests, ["forecast"]);
   });
 });

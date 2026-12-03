@@ -33,6 +33,7 @@ type TomTomRouteResponse = {
 
 const TOMTOM_ROUTING_URL =
   "https://api.tomtom.com/routing/1/calculateRoute";
+const TOMTOM_FLOW_URL = "https://api.tomtom.com/traffic/services/4/flowSegmentData/absolute/10/json";
 
 const TOMTOM_TIMEOUT_MS = 10_000;
 
@@ -115,6 +116,16 @@ export type TripTrafficResult = {
   };
 };
 
+type RoadTraffic = {
+  currentSpeedKmh: number;
+  freeFlowSpeedKmh: number;
+  roadClosed: boolean | null;
+  confidence: number | null;
+  checkedAt: number;
+};
+
+const roadTrafficCache = createTtlCache<RoadTraffic>({ ttlMs: TRAFFIC_TTL_MS, maxEntries: 500 });
+
 // Keep one cache across the planner and fare route-handler bundles in the
 // same Node server. Keys carry only the inputs of the provider lookup.
 const scope = globalThis as typeof globalThis & {
@@ -154,6 +165,62 @@ export class TrafficServiceError extends Error {
 function getTomTomApiKey(): string | undefined {
   const value = process.env.TOMTOM_API_KEY;
   return isConfigured(value) ? value?.trim() : undefined;
+}
+
+/** A reading for the road segment TomTom matches near the point. */
+export async function getRoadTraffic(point: TrafficPoint, country: CountryCode, signal?: AbortSignal): Promise<RoadTraffic> {
+  if (!hasLiveTraffic(country)) {
+    throw new TrafficServiceError(`No live traffic coverage in ${country}.`, 422, liveTrafficUnavailableMessage(country));
+  }
+  const key = getTomTomApiKey();
+  if (!key) {
+    throw new TrafficServiceError("TOMTOM_API_KEY is not set.", 503, "Traffic service is not configured.");
+  }
+  if (!Number.isFinite(point.lat) || Math.abs(point.lat) > 90 || !Number.isFinite(point.lng) || Math.abs(point.lng) > 180) {
+    throw new TrafficServiceError("Invalid road location.", 400, "Choose a valid location for traffic.");
+  }
+
+  const coordinates = `${point.lat.toFixed(5)},${point.lng.toFixed(5)}`;
+  const cacheKey = `${country}:${coordinates}`;
+  const cached = roadTrafficCache.get(cacheKey);
+  if (cached) return cached;
+
+  const unavailable = "Live traffic for the road near that location is unavailable right now.";
+  const url = new URL(TOMTOM_FLOW_URL);
+  url.search = new URLSearchParams({ point: coordinates, unit: "kmph", key }).toString();
+
+  try {
+    signal?.throwIfAborted();
+    await spendProviderBudget("tomtom_routing");
+    const timeout = AbortSignal.timeout(TOMTOM_TIMEOUT_MS);
+    const response = await fetch(url, { cache: "no-store", signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+    if (!response.ok) throw new TrafficServiceError(`TomTom road flow returned ${response.status}.`, 502, unavailable);
+
+    const { flowSegmentData } = await response.json() as {
+      flowSegmentData?: { currentSpeed?: unknown; freeFlowSpeed?: unknown; roadClosure?: unknown; confidence?: unknown };
+    };
+    const { currentSpeed, freeFlowSpeed, roadClosure, confidence } = flowSegmentData ?? {};
+    if (typeof currentSpeed !== "number" || !Number.isFinite(currentSpeed) || currentSpeed < 0 ||
+        typeof freeFlowSpeed !== "number" || !Number.isFinite(freeFlowSpeed) || freeFlowSpeed <= 0) {
+      throw new TrafficServiceError("TomTom road flow returned invalid speeds.", 502, unavailable);
+    }
+
+    const reading = {
+      currentSpeedKmh: currentSpeed,
+      freeFlowSpeedKmh: freeFlowSpeed,
+      roadClosed: typeof roadClosure === "boolean" ? roadClosure : null,
+      confidence: typeof confidence === "number" && confidence >= 0 && confidence <= 1 ? confidence : null,
+      checkedAt: Date.now(),
+    };
+    roadTrafficCache.set(cacheKey, reading, reading.checkedAt);
+    return reading;
+  } catch (error) {
+    if (signal?.aborted || error instanceof TrafficServiceError) throw error;
+    if (error instanceof ProviderBudgetError) {
+      throw new TrafficServiceError(error.message, 429, budgetReachedMessage("live traffic"));
+    }
+    throw new TrafficServiceError("TomTom road flow failed.", 502, unavailable);
+  }
 }
 
 /**

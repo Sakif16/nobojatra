@@ -20,7 +20,7 @@ const WEATHER_TTL_MS = 5 * 60_000;
 type Props = {
   point: LatLng;
   role: string;
-  letter: "A" | "B";
+  pinLabel: "A" | "B" | number;
   animationDelay: number;
   country: CountryCode;
   accessNotes: string[];
@@ -71,7 +71,7 @@ function WeatherDetails({ reading }: { reading: PlaceWeather }) {
   );
 }
 
-export default function PlaceWeatherMarker({ point, role, letter, animationDelay, country, accessNotes }: Props) {
+export default function PlaceWeatherMarker({ point, role, pinLabel, animationDelay, country, accessNotes }: Props) {
   const map = useMap();
   const features = useServerFeatures();
   const [weather, setWeather] = useState<WeatherState>({ status: "idle" });
@@ -124,7 +124,7 @@ export default function PlaceWeatherMarker({ point, role, letter, animationDelay
             className="block size-8 cursor-pointer rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           >
             <span className="planner-pin planner-pin-pop" style={{ animationDelay: `${animationDelay}ms` }} aria-hidden="true">
-              <span className="planner-pin-circle">{letter}</span>
+              <span className="planner-pin-circle">{pinLabel}</span>
               {name && <span className="planner-pin-name">{name}</span>}
             </span>
           </Popover.Trigger>

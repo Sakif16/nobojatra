@@ -7,13 +7,10 @@ import {
   MapContainer,
   TileLayer,
   Polyline,
-  Marker,
-  Tooltip,
   useMap,
 } from "react-leaflet";
 import L from "leaflet";
 import { Maximize2, TrafficCone } from "lucide-react";
-import { escapeHtml } from "@/lib/escape-html";
 import { useServerFeatures } from "@/components/features/FeatureProvider";
 import { COUNTRY_CONFIG, type CountryCode } from "@/lib/country-config";
 import { canRequestTraffic } from "@/lib/feature-messages";
@@ -28,20 +25,6 @@ import {
   type RouteResult,
   type TripTrafficResult,
 } from "@/lib/routing";
-
-// Leaflet's default marker icons reference image files that don't resolve
-// correctly under Next.js bundling — we build our own stop markers instead.
-//
-// `divIcon` takes a raw HTML string, so both values are escaped on the way in.
-// The labels are stop numbers today; escaping also keeps future labels safe.
-function numberedIcon(label: string | number, name: string | null, index: number, choreographed: boolean) {
-  return L.divIcon({
-    className: "",
-    html: `<div class="planner-pin planner-pin-pop" style="--planner-delay:${choreographed ? 150 + index * 80 : index * 70}ms"><span class="planner-pin-circle">${escapeHtml(label)}</span>${name ? `<span class="planner-pin-name">${escapeHtml(name)}</span>` : ""}</div>`,
-    iconSize: [32, 32],
-    iconAnchor: [16, 16],
-  });
-}
 
 const ROUTE_STROKES = [
   { layer: "glow", color: "var(--route-accent)", weight: 14, opacity: 0.25 },
@@ -135,17 +118,6 @@ const TOMTOM_ATTRIBUTION = '&copy; <a href="https://www.tomtom.com/">TomTom</a>'
 
 /** Space kept clear around a fitted route, in pixels. */
 const FIT_PADDING = 48;
-
-/** The place's own name, without the address a search result appends to it. */
-function placeName(point: LatLng) {
-  return (point.label ?? point.name)?.split(",")[0]?.trim() || null;
-}
-
-function markerTitle(role: string, point: LatLng) {
-  const name = placeName(point);
-
-  return name ? `${role}: ${name}` : role;
-}
 
 /** The size of a card floating over the map's bottom-right corner. */
 export type MapOverlayReserve = { width: number; height: number };
@@ -354,8 +326,6 @@ export default function RouteMap({
   const trafficAvailable = canRequestTraffic(country, useServerFeatures());
   const hasTrip = Boolean(origin && destination);
   const isRoundTrip = Boolean(origin && destination && destination.lat === origin.lat && destination.lng === origin.lng);
-  const stopIcons = useMemo(() => stops.map((stop, index) => numberedIcon(index + 1, placeName(stop), index + 1, choreographed)), [stops, choreographed]);
-
   const activeRoute =
     routes.find((r) => r.id === activeRouteId) ?? routes[0] ?? null;
 
@@ -476,22 +446,25 @@ export default function RouteMap({
           key={`origin-${country}-${origin.lat}-${origin.lng}`}
           point={origin}
           role={isRoundTrip ? "Origin and destination" : "Origin"}
-          letter="A"
+          pinLabel="A"
           country={country}
           animationDelay={choreographed ? 150 : 0}
           accessNotes={isRoundTrip ? accessNotesFor(0, destinationIndex) : accessNotesFor(0)}
         />}
-        {origin && destination && stops.map((s, i) => (
-          <Marker
-            key={`stop-${i}`}
-            position={[s.lat, s.lng]}
-            icon={stopIcons[i]}
-            title={markerTitle(`Stop ${i + 1}`, s)}
-            alt={markerTitle(`Stop ${i + 1}`, s)}
-          >
-            <Tooltip>{markerTitle(`Stop ${i + 1}`, s)}</Tooltip>
-          </Marker>
-        ))}
+        {origin && destination && stops.map((stop, index) => {
+          const stopNumber = index + 1;
+          return (
+            <PlaceWeatherMarker
+              key={`stop-${stopNumber}-${country}-${stop.lat}-${stop.lng}`}
+              point={stop}
+              role={`Stop ${stopNumber}`}
+              pinLabel={stopNumber}
+              country={country}
+              animationDelay={choreographed ? 150 + stopNumber * 80 : stopNumber * 70}
+              accessNotes={accessNotesFor(stopNumber)}
+            />
+          );
+        })}
         {/* A round trip ends where it starts. Drawing "B" there would cover
             "A", so the one marker stands for both. */}
         {origin && destination && !isRoundTrip && (
@@ -499,7 +472,7 @@ export default function RouteMap({
             key={`destination-${country}-${destination.lat}-${destination.lng}`}
             point={destination}
             role="Destination"
-            letter="B"
+            pinLabel="B"
             country={country}
             animationDelay={choreographed ? 150 + destinationIndex * 80 : destinationIndex * 70}
             accessNotes={accessNotesFor(destinationIndex)}
