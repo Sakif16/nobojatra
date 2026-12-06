@@ -17,7 +17,7 @@ const READING = {
   precipitationMmPerHour: 0, visibilityMeters: 10_000,
 };
 
-function context(information = {}, searchPlaces = async () => ({ ok: true, results: [] })) {
+function context(information = {}, searchPlaces = async () => ({ ok: true, results: [] }), replyLanguage) {
   const events = [];
   return {
     events,
@@ -27,6 +27,7 @@ function context(information = {}, searchPlaces = async () => ({ ok: true, resul
       defaultPassengers: 2,
       priority: "time",
       savedPlaces: [HOME],
+      replyLanguage,
       state: { resolvedPlaces: {}, currentTrip: null },
       emit: (event) => events.push(event),
       deps: {
@@ -59,17 +60,28 @@ test("profile identity and saved addresses are shown to the user without enterin
 
 test("weather can resolve a saved place or a location in another country", async () => {
   const calls = [];
-  const { run } = context(
+  const { run, events } = context(
     { currentWeather: async (point) => { calls.push(point.label); return READING; } },
     async (query, country) => {
       calls.push([query, country]);
       return { ok: true, results: country === "UK" ? [LONDON] : [] };
     },
+    "bn",
   );
 
   const home = await run("get_weather", { place: "home" });
   assert.equal(home.location, "Home");
   assert.equal(home.reading.humidityPercent, 76);
+  assert.equal(home.shownInCard, true);
+  assert.deepEqual(events.find(({ type }) => type === "card").card, {
+    kind: "weather", location: "Home", timeZone: "Asia/Dhaka", language: "bn",
+    map: { country: "BD", lat: HOME.place.lat, lng: HOME.place.lng },
+    reading: {
+      kind: "current", at: READING.observedAt, conditions: "broken clouds", temperatureCelsius: 14,
+      feelsLikeCelsius: 13, humidityPercent: 76, windKmh: 6, precipitationChancePercent: null,
+      precipitationMmPerHour: 0, visibilityMeters: 10_000,
+    },
+  });
   assert.doesNotMatch(JSON.stringify(home), /221B/);
   assert.match((await run("get_weather", { place: "work" })).message, /no saved "work"/i);
   const london = await run("get_weather", { place: "London", country: "UK" });
@@ -96,10 +108,11 @@ test("ambiguous weather locations are offered as choices before reading weather"
 test("relative forecasts use the target's local day and timed forecasts preserve the requested time", async () => {
   const calls = [];
   const forecast = { ...READING, kind: "forecast", forecastFor: "2026-11-16T17:00:00Z", precipitationChancePercent: 65 };
-  const { run } = context({
+  const laterForecast = { ...forecast, forecastFor: "2026-11-16T20:00:00Z", precipitationChancePercent: 30 };
+  const { run, events } = context({
     periodForecast: async (_, start, end) => {
       calls.push([start.toISOString(), end.toISOString()]);
-      return [forecast];
+      return [forecast, laterForecast];
     },
     timedForecast: async (_, at) => { calls.push(at.toISOString()); return forecast; },
   }, async (_, country) => ({ ok: true, results: country === "US" ? [LA] : [] }));
@@ -108,11 +121,21 @@ test("relative forecasts use the target's local day and timed forecasts preserve
   assert.equal(day.localDate, "2026-11-16");
   assert.equal(day.timeZone, "America/Los_Angeles");
   assert.equal(day.readings[0].precipitationChancePercent, 65);
+  const dayCard = events.find(({ type }) => type === "card").card;
+  assert.equal(dayCard.reading.at, forecast.forecastFor);
+  assert.equal(dayCard.followingReadings[0].at, laterForecast.forecastFor);
+  assert.deepEqual(dayCard.map, { country: "US", lat: LA.lat, lng: LA.lng });
   assert.deepEqual(calls[0], ["2026-11-16T08:00:00.000Z", "2026-11-17T08:00:00.000Z"]);
 
   const timed = await run("get_weather", { place: "Los Angeles", country: "US", when: "tomorrowT09:00" });
   assert.equal(calls[1], "2026-11-16T17:00:00.000Z");
   assert.match(timed.reading.time, /9:00/);
+  const card = events.findLast(({ type }) => type === "card").card;
+  assert.equal(card.language, "en");
+  assert.equal(card.timeZone, "America/Los_Angeles");
+  assert.equal(card.reading.kind, "forecast");
+  assert.equal(card.reading.at, forecast.forecastFor);
+  assert.equal(card.reading.precipitationChancePercent, 65);
   assert.match((await run("get_weather", { place: "Los Angeles", country: "US", when: "2026-11-30" })).message, /five days/);
   assert.equal(calls.length, 2);
 });

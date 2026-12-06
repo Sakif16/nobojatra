@@ -19,6 +19,7 @@ import { ASSISTANT_LIMITS, type AssistantCard, type AssistantContext, type Assis
 import { GET as placeSearchHandler } from "@/app/api/trip-input/place-search/route";
 import { POST as routesHandler } from "@/app/api/trip-input/routes/route";
 import { POST as faresHandler } from "@/app/api/fares/route";
+import { POST as selectHandler } from "@/app/api/trip-input/select/route";
 
 /**
  * The trip assistant behind the chat button. See docs/AI_ASSISTANT_PLAN.md.
@@ -27,8 +28,8 @@ import { POST as faresHandler } from "@/app/api/fares/route";
  * (status, card, reply, context, error, done). The model only decides what to
  * do; places, routes and fares come from the app's own endpoints, called here
  * in-process with the user's own session so their checks, limits, cache and
- * trip-history records apply unchanged. Nothing is saved on the user's behalf
- * beyond what a planner search records; saving is left to the card buttons.
+ * trip-history records apply unchanged. An explicit save request uses the
+ * same plan selection endpoint as the card buttons.
  */
 
 // Process-local, like the other limiters: abuse dampening per account. The
@@ -93,6 +94,7 @@ function endpointDeps(req: NextRequest, country: CountryCode, signal: AbortSigna
     },
     planRoutes: (payload) => callEndpoint(routesHandler, at("/api/trip-input/routes"), cookie, payload, signal),
     getFares: (tripHistoryId, routeId) => callEndpoint(faresHandler, at("/api/fares"), cookie, { tripHistoryId, routeId }, signal),
+    savePlan: (payload) => callEndpoint(selectHandler, at("/api/trip-input/select"), cookie, payload, signal),
     information,
   };
 }

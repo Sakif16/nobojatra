@@ -11,11 +11,13 @@ import {
 } from "react-leaflet";
 import L from "leaflet";
 import { Maximize2, TrafficCone } from "lucide-react";
+import AssistantWeatherCard from "@/components/assistant/AssistantWeatherCard";
 import { useServerFeatures } from "@/components/features/FeatureProvider";
 import { COUNTRY_CONFIG, type CountryCode } from "@/lib/country-config";
 import { canRequestTraffic } from "@/lib/feature-messages";
 import { describeAccessGap } from "@/lib/route-access";
 import PlaceWeatherMarker from "./PlaceWeatherMarker";
+import type { MappedWeather, WeatherFocus } from "./AssistantPlannerProvider";
 import {
   INACTIVE_ROUTE_COLOR,
   TRAFFIC_LEVEL_COLORS,
@@ -146,6 +148,8 @@ type Props = {
    * screens. Fitting the route keeps it out from under the card.
    */
   overlayReserve?: MapOverlayReserve | null;
+  weatherFocus?: WeatherFocus | null;
+  onClearWeather?: () => void;
 };
 
 function TrafficLegend({
@@ -277,6 +281,14 @@ function CountryLimits({ country }: { country: CountryCode }) {
   return null;
 }
 
+function FocusWeather({ card }: { card: MappedWeather }) {
+  const map = useMap();
+  useEffect(() => {
+    map.setView([card.map.lat, card.map.lng], Math.max(13, map.getMinZoom()), { animate: false });
+  }, [card, map]);
+  return null;
+}
+
 /**
  * Renders its children as a Leaflet control, so it stacks with the zoom
  * buttons in the same corner instead of being placed by hand beside them.
@@ -318,9 +330,12 @@ export default function RouteMap({
   traffic,
   trafficLoading,
   overlayReserve,
+  weatherFocus,
+  onClearWeather,
 }: Props) {
   const [showTrafficTiles, setShowTrafficTiles] = useState(false);
   const [fitRequest, setFitRequest] = useState(0);
+  const weather = weatherFocus?.card;
   // Off where the country has no live traffic, and where this server has no
   // traffic key: the overlay would only load blank tiles.
   const trafficAvailable = canRequestTraffic(country, useServerFeatures());
@@ -480,8 +495,23 @@ export default function RouteMap({
         )}
 
         <AttributionControl position="bottomleft" />
-        <CountryLimits country={country} />
-        {origin && destination && <FitBounds
+        <CountryLimits country={weather?.map.country ?? country} />
+        {weatherFocus && weather && (
+          <>
+            <FocusWeather card={weather} />
+            <PlaceWeatherMarker
+              key={`weather-${weatherFocus.revision}`}
+              point={{ lat: weather.map.lat, lng: weather.map.lng, label: weather.location }}
+              role={weather.language === "bn" ? "আবহাওয়া" : "Weather"}
+              pinLabel="weather"
+              country={weather.map.country}
+              animationDelay={0}
+              accessNotes={[]}
+              details={<AssistantWeatherCard card={weather} embedded />}
+            />
+          </>
+        )}
+        {!weather && origin && destination && <FitBounds
           origin={origin}
           destination={destination}
           stops={stops}
@@ -495,7 +525,7 @@ export default function RouteMap({
         {hasTrip && <MapControl position="topleft">
           <button
             type="button"
-            onClick={() => setFitRequest((request) => request + 1)}
+            onClick={() => { onClearWeather?.(); setFitRequest((request) => request + 1); }}
             aria-label="Fit route"
             title="Fit route"
           >

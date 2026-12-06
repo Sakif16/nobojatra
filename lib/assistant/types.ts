@@ -1,3 +1,5 @@
+import type { CountryCode } from "@/lib/country-config";
+
 /**
  * Shapes shared by the trip assistant's endpoint and its chat panel.
  *
@@ -156,12 +158,37 @@ export type QuestionCard = {
   options: string[];
 };
 
-export type AssistantCard = PlaceChoiceCard | TripCard | AccountDetailsCard | QuestionCard;
+export type WeatherReading = {
+  kind: "current" | "forecast";
+  at: string;
+  conditions: string | null;
+  temperatureCelsius: number;
+  feelsLikeCelsius: number | null;
+  humidityPercent: number | null;
+  precipitationChancePercent: number | null;
+  precipitationMmPerHour: number;
+  windKmh: number;
+  visibilityMeters: number | null;
+};
+
+export type WeatherCard = {
+  kind: "weather";
+  location: string;
+  timeZone: string;
+  language: "en" | "bn";
+  reading: WeatherReading;
+  followingReadings?: WeatherReading[];
+  map?: { country: CountryCode; lat: number; lng: number };
+};
+
+export type AssistantCard = PlaceChoiceCard | TripCard | AccountDetailsCard | QuestionCard | WeatherCard
+  | { kind: "saved-plan"; tripHistoryId: string };
 
 export type AssistantEvent =
   | { type: "conversation"; id: string; title: string }
   | { type: "status"; text: string }
   | { type: "card"; card: AssistantCard }
+  | { type: "open-map"; tripHistoryId: string; routeId: string }
   /** Reply text as the model writes it. */
   | { type: "delta"; text: string }
   /** Withdraws text streamed before a tool call: it was not the answer. */

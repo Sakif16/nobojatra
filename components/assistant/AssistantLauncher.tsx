@@ -2,9 +2,13 @@
 
 import { Dialog } from "@base-ui/react/dialog";
 import { ArrowLeft, History, Loader2, Plus, Route, Send, Square, X } from "lucide-react";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useCountry } from "@/components/country/CountryProvider";
 import { useServerFeatures } from "@/components/features/FeatureProvider";
+import { useAssistantPlanner, type MappedWeather } from "@/components/map/AssistantPlannerProvider";
+import { buttonVariants } from "@/components/ui/button";
 import {
   ASSISTANT_LIMITS,
   type AssistantCard,
@@ -14,11 +18,15 @@ import {
   type ResolvedPlace,
   type StoredMessage,
   type Suggestion,
+  type TripCard,
 } from "@/lib/assistant/types";
 import type { CountryCode } from "@/lib/country-config";
 import { cn } from "@/lib/utils";
 import { getErrorMessage } from "@/lib/request-error";
+import type { VoiceLanguage } from "@/lib/assistant/voice-audio";
 import { AccountDetails, PlaceChoice, QuestionChoices, TripResult } from "./AssistantCards";
+import AssistantVoiceInput from "./AssistantVoiceInput";
+import AssistantWeatherCard from "./AssistantWeatherCard";
 import ChatList from "./ChatList";
 
 /**
@@ -107,16 +115,24 @@ async function readError(response: Response, fallback: string) {
 }
 
 export default function AssistantLauncher() {
-  const { assistant } = useServerFeatures();
+  const { assistant, assistantVoice } = useServerFeatures();
   const country = useCountry();
-  const [open, setOpen] = useState(false);
+  const { assistantOpen: open, setAssistantOpen: setOpen } = useAssistantPlanner();
   if (!assistant) return null;
   // Country changes replace the panel state and cancel its outstanding work
   // immediately, so one country's replies cannot land in another's chat.
-  return <AssistantPanel key={country} country={country} open={open} setOpen={setOpen} />;
+  return <AssistantPanel key={country} country={country} open={open} setOpen={setOpen} voiceAvailable={assistantVoice} />;
 }
 
-function AssistantPanel({ country, open, setOpen }: { country: CountryCode; open: boolean; setOpen: (open: boolean) => void }) {
+function AssistantPanel({ country, open, setOpen, voiceAvailable }: {
+  country: CountryCode;
+  open: boolean;
+  setOpen: (open: boolean) => void;
+  voiceAvailable: boolean;
+}) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const { setTripFocus, setWeatherFocus } = useAssistantPlanner();
   const [view, setView] = useState<"chat" | "list">("chat");
   const [chatId, setChatId] = useState<string | null>(null);
   const [entries, setEntries] = useState<Entry[]>([]);
@@ -128,6 +144,8 @@ function AssistantPanel({ country, open, setOpen }: { country: CountryCode; open
   const [chats, setChats] = useState<ChatSummary[] | null>(null);
   const [listError, setListError] = useState<string | null>(null);
   const [input, setInput] = useState("");
+  const [voiceSession, setVoiceSession] = useState(0);
+  const [voiceLanguage, setVoiceLanguage] = useState<VoiceLanguage>("auto");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -138,6 +156,24 @@ function AssistantPanel({ country, open, setOpen }: { country: CountryCode; open
   const loadVersion = useRef(0);
 
   const loading = openingChat || (loadedFor !== country && !loadError);
+  const showVoice = voiceAvailable && open && view === "chat" && !busy && !loading && !loadError;
+
+  function showPlannerWeather(card: MappedWeather) {
+    setWeatherFocus((previous) => ({ card, revision: (previous?.revision ?? 0) + 1 }));
+  }
+
+  function showPlannerTrip(tripHistoryId: string, routeId: string, preview: TripCard | null) {
+    setTripFocus((previous) => ({ tripHistoryId, routeId, preview, revision: (previous?.revision ?? 0) + 1 }));
+  }
+
+  function openPlannerWeather() {
+    setOpen(false);
+    if (pathname === "/") {
+      requestAnimationFrame(() => document.getElementById("planner-map")?.scrollIntoView({ block: "start" }));
+    } else {
+      router.push("/#planner-map");
+    }
+  }
 
   // Resume the latest chat for this country when the panel opens, and again
   // after a country switch.
@@ -205,6 +241,7 @@ function AssistantPanel({ country, open, setOpen }: { country: CountryCode; open
 
   function startOver() {
     loadVersion.current++;
+    setVoiceSession((current) => current + 1);
     const active = abortRef.current;
     abortRef.current = null;
     active?.abort();
@@ -324,6 +361,9 @@ function AssistantPanel({ country, open, setOpen }: { country: CountryCode; open
 
       let completed = false;
       let question: string | undefined;
+      let mapRoute: Extract<AssistantEvent, { type: "open-map" }> | undefined;
+      let weather: MappedWeather | undefined;
+      const trips: TripCard[] = [];
       for await (const event of readEvents(response)) {
         if (abortRef.current !== controller) break;
         if (event.type === "conversation") {
@@ -343,11 +383,16 @@ function AssistantPanel({ country, open, setOpen }: { country: CountryCode; open
           dropStreaming();
         } else if (event.type === "card") {
           if (event.card.kind === "question") question = event.card.question;
+          if (event.card.kind === "weather" && event.card.map) weather = { ...event.card, map: event.card.map };
+          if (event.card.kind === "trip") trips.push(event.card);
+          if (event.card.kind === "saved-plan") window.dispatchEvent(new Event("notifications:refresh"));
           setEntries((current) => [...current, { id: nextId++, kind: "card", card: event.card, pricedAt: null }]);
+        } else if (event.type === "open-map") {
+          mapRoute = event;
         } else if (event.type === "reply") {
           // The cleaned reply replaces what was streamed.
           dropStreaming();
-          if (event.text !== question) setEntries((current) => [...current, { id: nextId++, kind: "assistant", text: event.text }]);
+          if (event.text && event.text !== question) setEntries((current) => [...current, { id: nextId++, kind: "assistant", text: event.text }]);
         } else if (event.type === "suggestions") {
           setSuggestions(event.items);
         } else if (event.type === "error") {
@@ -358,6 +403,20 @@ function AssistantPanel({ country, open, setOpen }: { country: CountryCode; open
         }
       }
       if (!completed && abortRef.current === controller) throw new Error("The connection ended before the answer was complete. Reopen this chat from Recent to check what was saved.");
+      if (completed && abortRef.current === controller && !controller.signal.aborted) {
+        if (mapRoute) {
+          const { tripHistoryId, routeId } = mapRoute;
+          showPlannerTrip(tripHistoryId, routeId, trips.findLast((trip) => trip.tripHistoryId === tripHistoryId && trip.routeId === routeId) ?? null);
+          if (!weather) setWeatherFocus(null);
+          if (weather) showPlannerWeather(weather);
+          setOpen(false);
+          const query = new URLSearchParams({ tripHistoryId, routeId, showFares: "1" });
+          router.push(`/?${query}#planner-map`);
+        } else if (weather) {
+          showPlannerWeather(weather);
+          openPlannerWeather();
+        }
+      }
     } catch (error) {
       if (abortRef.current !== controller) return;
       dropStreaming();
@@ -417,25 +476,25 @@ function AssistantPanel({ country, open, setOpen }: { country: CountryCode; open
             "motion-safe:data-[ending-style]:translate-y-5 motion-safe:data-[ending-style]:opacity-0 motion-safe:sm:data-[ending-style]:scale-[0.98]",
           )}
         >
-          <header className="flex items-center gap-1 border-b border-border px-3 py-2.5">
+          <header className="flex items-center gap-1 border-b border-border px-3 py-1.5 sm:py-2.5">
             {view === "list" ? (
-              <button type="button" onClick={() => setView("chat")} aria-label="Back to the chat" className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground">
+              <button type="button" onClick={() => setView("chat")} aria-label="Back to the chat" className="inline-flex size-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground">
                 <ArrowLeft className="size-4" aria-hidden />
               </button>
             ) : (
               <Route className="ml-1 size-4 text-primary" aria-hidden />
             )}
-            <Dialog.Title className="ml-1 flex-1 text-sm font-semibold text-foreground">{view === "list" ? "Recent chats" : "NoboJatra AI"}</Dialog.Title>
+            <Dialog.Title className="ml-1 min-w-0 flex-1 text-sm font-semibold text-foreground">{view === "list" ? "Recent chats" : "NoboJatra AI"}</Dialog.Title>
             {view === "chat" && (
-              <button type="button" disabled={loading || busy} onClick={() => void showList()} className="flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50">
-                <History className="size-3.5" aria-hidden /> Recent
+              <button type="button" aria-label="Recent chats" disabled={loading || busy} onClick={() => void showList()} className="flex min-h-11 min-w-11 items-center justify-center gap-1 rounded-lg px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50">
+                <History className="size-4" aria-hidden /> <span className="hidden sm:inline">Recent</span>
               </button>
             )}
-            <button type="button" onClick={startOver} className="flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">
-              <Plus className="size-3.5" aria-hidden /> New chat
+            <button type="button" aria-label="New chat" onClick={startOver} className="flex min-h-11 min-w-11 items-center justify-center gap-1 rounded-lg px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">
+              <Plus className="size-4" aria-hidden /> <span className="hidden sm:inline">New chat</span>
             </button>
-            <Dialog.Close aria-label="Close NoboJatra AI" className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground">
-              <X className="size-4" aria-hidden />
+            <Dialog.Close aria-label="Close NoboJatra AI" className="inline-flex size-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground">
+              <X className="size-5" aria-hidden />
             </Dialog.Close>
           </header>
 
@@ -485,6 +544,13 @@ function AssistantPanel({ country, open, setOpen }: { country: CountryCode; open
                 if (entry.card.kind === "account-details") {
                   return <AccountDetails key={entry.id} card={entry.card} />;
                 }
+                if (entry.card.kind === "weather") {
+                  const { map, ...card } = entry.card;
+                  return <AssistantWeatherCard key={entry.id} card={entry.card} onShowOnMap={map ? () => {
+                    showPlannerWeather({ ...card, map });
+                    openPlannerWeather();
+                  } : undefined} />;
+                }
                 if (entry.card.kind === "question") {
                   return (
                     <QuestionChoices
@@ -494,6 +560,14 @@ function AssistantPanel({ country, open, setOpen }: { country: CountryCode; open
                       onWrite={() => inputRef.current?.focus()}
                       disabled={busy || entry.id !== entries.at(-1)?.id}
                     />
+                  );
+                }
+                if (entry.card.kind === "saved-plan") {
+                  const query = new URLSearchParams({ tripHistoryId: entry.card.tripHistoryId });
+                  return (
+                    <Link key={entry.id} href={`/trip-summary?${query}`} onClick={() => setOpen(false)} className={buttonVariants({ size: "sm", variant: "outline", className: "self-start" })}>
+                      View saved plan
+                    </Link>
                   );
                 }
                 const card = entry.card;
@@ -508,6 +582,7 @@ function AssistantPanel({ country, open, setOpen }: { country: CountryCode; open
                     onCompare={() => void send("Compare this trip's options for price, comfort, speed and distance.", { focusTrip })}
                     onPick={pickPlace}
                     onNavigate={() => setOpen(false)}
+                    onOpenPlanner={() => { showPlannerTrip(card.tripHistoryId, card.routeId, entry.pricedAt ? null : card); setWeatherFocus(null); }}
                     disabled={busy}
                   />
                 );
@@ -533,7 +608,7 @@ function AssistantPanel({ country, open, setOpen }: { country: CountryCode; open
             className="border-t border-border p-3"
             onSubmit={(event) => { event.preventDefault(); if (busy) stop(); else void send(input); }}
           >
-            <div className="flex items-end gap-2">
+            <div className={cn("grid items-end gap-x-2", showVoice ? "grid-cols-[minmax(0,1fr)_auto_auto]" : "grid-cols-[minmax(0,1fr)_auto]")}>
               <label htmlFor="assistant-input" className="sr-only">Message NoboJatra AI</label>
               <textarea
                 id="assistant-input"
@@ -551,19 +626,30 @@ function AssistantPanel({ country, open, setOpen }: { country: CountryCode; open
                   }
                 }}
                 placeholder="Ask NoboJatra AI…"
-                className="max-h-28 min-h-10 flex-1 resize-none rounded-xl border border-input bg-background/60 px-3 py-2.5 text-sm text-foreground outline-none placeholder:text-muted-foreground focus:border-ring disabled:opacity-60"
+                className="col-start-1 row-start-1 max-h-28 min-h-11 resize-none rounded-xl border border-input bg-background/60 px-3 py-2.5 text-base text-foreground outline-none placeholder:text-muted-foreground focus:border-ring disabled:opacity-60 sm:text-sm"
               />
+              {showVoice && (
+                <AssistantVoiceInput
+                  key={voiceSession}
+                  language={voiceLanguage}
+                  onLanguageChange={setVoiceLanguage}
+                  onTranscript={(text) => {
+                    setInput((current) => [current.trimEnd(), text].filter(Boolean).join(" ").slice(0, ASSISTANT_LIMITS.messageChars));
+                    inputRef.current?.focus();
+                  }}
+                />
+              )}
               {busy ? (
-                <button type="submit" aria-label="Stop" title="Stop" className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-border bg-muted text-foreground hover:bg-muted/70">
+                <button type="submit" aria-label="Stop" title="Stop" className="col-start-2 row-start-1 flex size-11 items-center justify-center rounded-xl border border-border bg-muted text-foreground hover:bg-muted/70">
                   <Square className="size-3.5 fill-current" aria-hidden />
                 </button>
               ) : (
-                <button type="submit" disabled={!input.trim() || loading || !!loadError} aria-label="Send" className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50">
+                <button type="submit" disabled={!input.trim() || loading || !!loadError} aria-label="Send" className={cn("row-start-1 flex size-11 items-center justify-center rounded-xl bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50", showVoice ? "col-start-3" : "col-start-2")}>
                   <Send className="size-4" aria-hidden />
                 </button>
               )}
             </div>
-            <p className="mt-2 text-[10px] text-muted-foreground">Chats are saved to your account for 30 days. Messages are processed by Ollama Cloud. Fares are estimates.</p>
+            <p className="mt-2 text-[10px] text-muted-foreground">Chats are saved for 30 days. Ollama Cloud processes messages.{voiceAvailable && " Groq transcribes recordings."} Fares are estimates.</p>
           </form>
         </Dialog.Popup>
       </Dialog.Portal>

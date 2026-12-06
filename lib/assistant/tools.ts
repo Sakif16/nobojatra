@@ -29,11 +29,12 @@ import type {
   TripComparison,
   TripDecision,
   TripRouteSummary,
+  WeatherCard,
 } from "@/lib/assistant/types";
 
 /**
  * Planning a trip records it in trip history exactly as the planner form
- * does. Saved plans and account changes still require the app's own controls.
+ * does. Saving a plan uses the same endpoint as the planner's Save plan button.
  *
  * Every number the user sees — distances, times, fares, ranks — comes from the
  * app's own endpoints, reached through `ToolDeps`. The model only gets a short
@@ -46,6 +47,7 @@ export type ToolDeps = {
   searchPlaces: (query: string, country?: CountryCode) => Promise<{ ok: true; results: SearchResult[] } | { ok: false; message: string }>;
   planRoutes: (payload: Record<string, unknown>) => Promise<EndpointResult>;
   getFares: (tripHistoryId: string, routeId: string) => Promise<EndpointResult>;
+  savePlan: (selection: { tripHistoryId: string; routeId: string; provider: string; vehicleType: string }) => Promise<EndpointResult>;
   information: InformationSources;
 };
 
@@ -63,11 +65,12 @@ export type ToolContext = {
   now: Date;
   state: ToolState;
   emit: (event: AssistantEvent) => void;
+  replyLanguage?: WeatherCard["language"];
   signal?: AbortSignal;
 };
 
-/** `stop` ends the turn with a fixed reply, without another model call. */
-export type ToolOutcome = { content: string; stop?: { reply: string } };
+/** `stop` supplies a fixed reply. `cardOnly` can end a standalone lookup with its card. */
+export type ToolOutcome = { content: string; stop?: { reply: string }; cardOnly?: boolean };
 
 const PREFERENCES: RidePreference[] = ["best", "cheapest", "comfort", "seats"];
 const MAX_PLACE_CHARS = 120;
@@ -100,6 +103,17 @@ export const TOOL_DEFINITIONS: OllamaTool[] = [
           decision: DECISION_PARAM,
         },
         required: ["origin", "destination"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "show_route_on_map",
+      description: "Open the existing trip on the planner map when asked. For a new itinerary, plan_trip opens the planner automatically.",
+      parameters: {
+        type: "object",
+        properties: { route_number: { type: "integer", minimum: 1, description: "Requested alternative. Omit to open the current route." } },
       },
     },
   },
@@ -160,6 +174,10 @@ function json(value: unknown) {
 
 function errorOutcome(message: string): ToolOutcome {
   return { content: json({ status: "error", message }) };
+}
+
+function finished(message: string): ToolOutcome {
+  return { content: "", stop: { reply: message } };
 }
 
 /** "2026-11-17T09:00" → "Tue 17 Nov, 9:00 am", read as the wall-clock time it is. */
@@ -309,6 +327,7 @@ function summarize(card: TripCard, totalAvailable: number, savedPlaces: SavedPla
     rides_shown_in_card: card.rides.map((ride) => ({ name: ride.displayName, fare: ride.fareText, comfort: ride.comfortScore, seats: ride.maxPassengers, tags: ride.tags })),
     comparison: card.comparison,
     rides_available: totalAvailable,
+    fares_unavailable: card.faresUnavailable || undefined,
     unavailable: card.unavailable.map((item) => item.displayName),
     guessed_places: card.guessedPlaces.map((guess) => ({ asked: guess.query, used: placeName(guess.chosen.label) })),
   });
@@ -338,7 +357,8 @@ function showTrip(
     rides: built.rides,
     unavailable: built.unavailable,
     notes: built.notes,
-    ...(comparison ? { comparison, faresUnavailable: body === null } : {}),
+    ...(comparison ? { comparison } : {}),
+    ...(body === null ? { faresUnavailable: true } : {}),
     guessedPlaces,
   };
 
@@ -352,13 +372,90 @@ function readFares(response: EndpointResult): FaresBody | null {
   return response.status === 200 && body?.success !== false && Array.isArray(body?.results) ? body : null;
 }
 
-async function priceTrip(context: ToolContext, trip: CurrentTrip, guessedPlaces: TripCard["guessedPlaces"]): Promise<ToolOutcome> {
+function routeFor(trip: CurrentTrip, number: unknown) {
+  if (number == null) return trip.routes.find((route) => route.id === trip.routeId);
+  const index = Number(number);
+  return Number.isInteger(index) ? trip.routes[index - 1] : undefined;
+}
+
+function showRouteOnMap(context: ToolContext, number?: unknown): ToolOutcome {
+  const trip = context.state.currentTrip;
+  if (!trip) return finished("Tell me where the trip starts and ends so I can show it on the map.");
+  const route = routeFor(trip, number);
+  if (!route) return finished(`Choose a route from 1 to ${trip.routes.length}.`);
+
+  context.state.currentTrip = { ...trip, routeId: route.id };
+  context.emit({ type: "open-map", tripHistoryId: trip.tripHistoryId, routeId: route.id });
+  return finished(`I opened route ${trip.routes.indexOf(route) + 1} on the planner map.`);
+}
+
+const savePlanCommand = /^(?:yes[,\s]+)?(?:(?:can|could|would) you )?(?:please )?(?:confirm|save)(?:\s+(.+))?$/i;
+const currentTripWords = /^(?:(?:this|the|my|that|current|selected) )?(?:trip|plan|ride)$|^it$/i;
+const rideKey = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+
+async function saveTripPlan(context: ToolContext, target: string): Promise<ToolOutcome> {
+  const trip = context.state.currentTrip;
+  if (!trip) return finished("Tell me where the trip starts and ends first.");
+
+  const routeNumber = target.match(/(?:^|\s)route\s+(\d+)$/i)?.[1];
+  const route = routeFor(trip, routeNumber);
+  if (!route) return finished(`Choose a route from 1 to ${trip.routes.length}.`);
+  const rideName = target
+    .replace(/(?:^|\s+(?:on|for)\s+)route\s+\d+$/i, "")
+    .replace(/^(?:(?:(?:this|the|my|that) )?(?:trip|plan|ride) |it )?(?:with|using)\s+/i, "")
+    .trim();
+  const explicitRide = rideName && !currentTripWords.test(rideName);
+
+  context.emit({ type: "status", text: "Checking available rides…" });
+  const response = await context.deps.getFares(trip.tripHistoryId, route.id);
+  if (context.signal?.aborted) throw new AssistantStopped();
+  const fares = readFares(response);
+  if (!fares) return finished(firstError(response.body, "I couldn't check rides for this route."));
+  const available = orderRides((fares.results ?? []).filter((ride) =>
+    ride.eligible && !ride.weatherBlocked && ride.maxPassengers >= trip.passengers,
+  ), trip.preference);
+  if (!available.length) return finished("There are no available rides for this route.");
+
+  const requestedKey = rideKey(rideName);
+  const matches = explicitRide ? available.filter((ride) => rideKey(ride.displayName) === requestedKey) : available;
+  if (matches.length !== 1) {
+    const number = trip.routes.indexOf(route) + 1;
+    const options = available.map((ride) => `Save ${ride.displayName} on route ${number}`);
+    const question = matches.length ? "Which ride should I save with this plan?" : "That ride is unavailable on this route. Which ride should I save?";
+    return askQuestion(context, question, options) ?? finished(`${question} You can say “${options[0]}”.`);
+  }
+
+  const [ride] = matches;
+  context.emit({ type: "status", text: "Saving your plan…" });
+  const saved = await context.deps.savePlan({ tripHistoryId: trip.tripHistoryId, routeId: route.id, provider: ride.provider, vehicleType: ride.vehicleType });
+  if (saved.status !== 200 || (saved.body as { success?: boolean } | null)?.success !== true) {
+    return finished(firstError(saved.body, "I couldn't save this plan."));
+  }
+
+  context.state.currentTrip = { ...trip, routeId: route.id };
+  context.emit({ type: "card", card: { kind: "saved-plan", tripHistoryId: trip.tripHistoryId } });
+  return finished(`I saved your plan with ${ride.displayName}.`);
+}
+
+/** A direct user request can open the map or save a plan without asking the model to act. */
+export async function runTripAction(message: string, context: ToolContext): Promise<ToolOutcome | null> {
+  const command = message.trim().replace(/[.!?]+$/, "");
+  const show = command.match(/^(?:(?:can|could|would) you )?(?:please )?(?:show|open|display|plot)(?: me)?(?: (?:it|(?:(?:this|the|my|current|selected) )?(?:route|trip)(?: (\d+))?))? (?:on|in) (?:the )?map$/i);
+  if (show) return showRouteOnMap(context, show[1]);
+
+  const save = command.match(savePlanCommand);
+  const target = save?.[1]?.trim() ?? "";
+  if (save && (context.state.currentTrip || !target || currentTripWords.test(target))) return saveTripPlan(context, target);
+  return null;
+}
+
+async function priceTrip(context: ToolContext, trip: CurrentTrip, guessedPlaces: TripCard["guessedPlaces"], showRouteWithoutFares = false): Promise<ToolOutcome> {
   if (context.signal?.aborted) throw new AssistantStopped();
   context.emit({ type: "status", text: "Pricing rides…" });
   const response = await context.deps.getFares(trip.tripHistoryId, trip.routeId);
   if (context.signal?.aborted) throw new AssistantStopped();
   const body = readFares(response);
-  return body
+  return body || showRouteWithoutFares
     ? showTrip(context, trip, guessedPlaces, body)
     : errorOutcome(firstError(response.body, "Fares could not be loaded for this trip."));
 }
@@ -483,7 +580,12 @@ async function planTrip(args: Record<string, unknown> | null, context: ToolConte
     leaveAt: plan.leaveAt,
     preference: plan.preference,
   };
-  return plan.decision ? compareTrip(context, trip, plan.decision, guessedPlaces) : priceTrip(context, trip, guessedPlaces);
+  const priced = plan.decision
+    ? await compareTrip(context, trip, plan.decision, guessedPlaces)
+    : await priceTrip(context, trip, guessedPlaces, true);
+  const routeId = context.state.currentTrip?.routeId ?? trip.routeId;
+  context.emit({ type: "open-map", tripHistoryId: trip.tripHistoryId, routeId });
+  return priced;
 }
 
 async function getFares(args: Record<string, unknown> | null, context: ToolContext): Promise<ToolOutcome> {
@@ -507,6 +609,7 @@ export async function runTool(call: ToolCall, context: ToolContext): Promise<Too
       ?? errorOutcome("Provide one short question with at least two distinct answers, or ask the user to type the missing detail.");
   }
   if (call.name === "plan_trip") return planTrip(call.arguments, context);
+  if (call.name === "show_route_on_map") return showRouteOnMap(context, call.arguments?.route_number);
   if (call.name === "get_fares") return getFares(call.arguments, context);
   if (call.name === "compare_trip") {
     const trip = context.state.currentTrip;

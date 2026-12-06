@@ -16,7 +16,7 @@ import { AssistantStopped, type OllamaTool, type ToolCall } from "@/lib/assistan
 import { decidePlace, findSavedPlace, isHomeOrWork, modelPlaceName, normalizePlaceQuery } from "@/lib/assistant/places";
 import { askQuestion } from "@/lib/assistant/questions";
 import type { ToolContext, ToolOutcome } from "@/lib/assistant/tools";
-import type { AccountDetailsCard, ResolvedPlace } from "@/lib/assistant/types";
+import type { AccountDetailsCard, ResolvedPlace, WeatherReading } from "@/lib/assistant/types";
 
 const ACCOUNT_SECTIONS = ["profile", "saved_places", "saved_trips", "trip_history", "recent_searches", "notifications", "reminders"] as const;
 const PROFILE_FIELDS = ["all", "preferences", "name", "email", "joined"] as const;
@@ -85,8 +85,13 @@ export const INFORMATION_TOOLS: OllamaTool[] = [
             type: "string",
             description: '"now" for current weather, "today", "tomorrow", YYYY-MM-DD for a day forecast, or YYYY-MM-DDTHH:mm for a specific local time at the place. A relative time such as tomorrowT09:00 also works. Forecasts are available up to five days out.',
           },
+          presentation: {
+            type: "string",
+            enum: ["overview", "answer"],
+            description: 'Use "overview" for a general weather request such as "weather in Gulshan" or "গুলশানের আবহাওয়া". Use "answer" for a specific question, comparison, advice, or request with other tasks.',
+          },
         },
-        required: ["place"],
+        required: ["place", "presentation"],
       },
     },
   },
@@ -261,10 +266,9 @@ function resolveWhen(when: string, now: Date, timeZone: string) {
   return when.replace(/^(today|tomorrow)(?=$|T)/, (_, day) => day === "today" ? today : shiftedDay(today, 1));
 }
 
-function weatherSummary(reading: NormalizedWeather, timeZone: string) {
+function weatherMetrics(reading: NormalizedWeather) {
   return {
     kind: reading.kind,
-    time: formatTripDateTime(reading.forecastFor ?? reading.observedAt, timeZone),
     conditions: reading.conditionDescription,
     temperatureCelsius: reading.temperatureCelsius,
     feelsLikeCelsius: reading.feelsLikeCelsius,
@@ -273,6 +277,13 @@ function weatherSummary(reading: NormalizedWeather, timeZone: string) {
     precipitationMmPerHour: reading.precipitationMmPerHour,
     windKmh: reading.windKmh,
     visibilityMeters: reading.visibilityMeters,
+  };
+}
+
+function weatherSummary(reading: NormalizedWeather, timeZone: string) {
+  return {
+    ...weatherMetrics(reading),
+    time: formatTripDateTime(reading.forecastFor ?? reading.observedAt, timeZone),
   };
 }
 
@@ -444,11 +455,32 @@ async function getWeather(args: Record<string, unknown>, context: ToolContext): 
   const now = context.now.getTime();
   const forecastLimit = now + SCHEDULE_WINDOW_DAYS * DAY_MS;
   const { information } = context.deps;
+  function showWeather(reading: WeatherReading, followingReadings?: WeatherReading[]) {
+    context.emit({
+      type: "card",
+      card: {
+        kind: "weather",
+        location: label,
+        timeZone,
+        language: context.replyLanguage ?? "en",
+        reading,
+        ...(followingReadings ? { followingReadings } : {}),
+        map: { country, lat: place.lat, lng: place.lng },
+      },
+    });
+  }
+  function showReading(reading: NormalizedWeather, requestedTime?: string) {
+    showWeather({ ...weatherMetrics(reading), at: reading.forecastFor ?? reading.observedAt });
+    return {
+      ...ok({ ...where, requestedTime, reading: weatherSummary(reading, timeZone), shownInCard: true }),
+      cardOnly: args.presentation === "overview",
+    };
+  }
   context.emit({ type: "status", text: "Checking weather…" });
 
   try {
     if (when === "now") {
-      return ok({ ...where, reading: weatherSummary(await information.currentWeather(place), timeZone) });
+      return showReading(await information.currentWeather(place));
     }
     if (validDay(when)) {
       const start = localDateTimeToInstant(`${when}T00:00`, timeZone);
@@ -459,7 +491,9 @@ async function getWeather(args: Record<string, unknown>, context: ToolContext): 
 
       const entries = await information.periodForecast(place, start.instant, end.instant, now);
       if (entries.length === 0) return unavailable("No forecast entries are available for that date.");
-      return ok({ ...where, localDate: when, intervalHours: 3, readings: entries.map((reading) => weatherSummary(reading, timeZone)) });
+      const [first, ...rest] = entries.map((reading) => ({ ...weatherMetrics(reading), at: reading.forecastFor ?? reading.observedAt }));
+      showWeather(first, rest);
+      return ok({ ...where, localDate: when, intervalHours: 3, readings: entries.map((reading) => weatherSummary(reading, timeZone)), shownInCard: true });
     }
     if (!LOCAL_TIME.test(when)) return unavailable("Use a date or local date and time for a weather forecast.");
     const target = localDateTimeToInstant(when, timeZone);
@@ -468,7 +502,7 @@ async function getWeather(args: Record<string, unknown>, context: ToolContext): 
       return unavailable("Weather forecasts are available for upcoming times within five days.");
     }
     const reading = await information.timedForecast(place, target.instant, now);
-    return ok({ ...where, requestedTime: formatTripDateTime(target.instant, timeZone), reading: weatherSummary(reading, timeZone) });
+    return showReading(reading, formatTripDateTime(target.instant, timeZone));
   } catch (error) {
     if (context.signal?.aborted) throw new AssistantStopped();
     if (error instanceof Error && error.message === "No forecast is available for that departure time.") {

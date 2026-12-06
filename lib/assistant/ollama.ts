@@ -195,13 +195,25 @@ export async function ollamaChat(
 
   if (!response.ok) {
     const status = response.status;
+    if (status === 429) {
+      const body: ChatChunk | null = await response.json().catch(() => null);
+      if (signal?.aborted) throw new AssistantStopped();
+      const reachedMonthlyLimit = typeof body?.error === "string" && /\bmonthly usage limit\b/i.test(body.error);
+
+      throw new AssistantError(
+        reachedMonthlyLimit
+          ? "The trip assistant has reached its monthly AI usage limit. Please try again once credits are available."
+          : "The trip assistant is busy right now. Please try again in a minute.",
+        429,
+        new Error("Ollama responded 429"),
+      );
+    }
+
     throw new AssistantError(
       status === 401 || status === 403
         ? "The trip assistant is not set up correctly on this server."
-        : status === 429
-          ? "The trip assistant is busy right now. Please try again in a minute."
-          : "The trip assistant is unavailable right now. Please try again.",
-      status === 429 ? 429 : 503,
+        : "The trip assistant is unavailable right now. Please try again.",
+      503,
       new Error(`Ollama responded ${status}`),
     );
   }

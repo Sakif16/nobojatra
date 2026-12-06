@@ -3,14 +3,18 @@
 import { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
+import AssistantWeatherCard from "@/components/assistant/AssistantWeatherCard";
 import RouteFinderForm, { type RouteFormValues } from "./RouteFinderForm";
 import PlanAgainCards, { type FrequentTripCard } from "@/components/home/PlanAgainCards";
 import RouteResults from "./RouteResults";
 import { useCountry } from "@/components/country/CountryProvider";
 import { useServerFeatures } from "@/components/features/FeatureProvider";
 import RouteDetailCard from "./RouteDetailCard";
+import PlannerFarePreview from "./PlannerFarePreview";
+import { useAssistantPlanner } from "./AssistantPlannerProvider";
 import MapShell, { MAP_OVERLAY_RESERVE } from "@/components/layout/MapShell";
 import { SkeletonRows } from "@/components/ui/skeleton";
+import Panel from "@/components/ui/panel";
 import type { SavedPlaceOption } from "./PlaceAutocomplete";
 import {
   fetchRoutes,
@@ -78,6 +82,7 @@ type Props = {
    */
   initialTrip?: RouteFormValues | null;
   initialResults?: RestoredPlannerTrip | null;
+  showFarePreview?: boolean;
   restoreError?: boolean;
 };
 
@@ -117,12 +122,17 @@ const RouteMap = dynamic(() => import("./RouteMap"), {
  */
 export default function MapDashboardSection(props: Props) {
   const country = useCountry();
+  const { tripFocus } = useAssistantPlanner();
   // A link to another stored trip (the assistant's "Open in planner", for
   // one) can arrive while the planner is already on screen. Its state is
   // only read from the restored trip when it mounts, so a new trip starts a
   // new planner too.
-  const restoring = props.initialResults
-    ? `${props.initialResults.tripHistoryId}:${props.initialResults.selectedRouteId}`
+  const restored = props.initialResults;
+  const revision = restored && tripFocus?.tripHistoryId === restored.tripHistoryId && tripFocus.routeId === restored.selectedRouteId
+    ? tripFocus.revision
+    : 0;
+  const restoring = restored
+    ? `${restored.tripHistoryId}:${restored.selectedRouteId}:${revision}`
     : props.restoreError ? "restore-error" : props.defaultDepartureMode ?? "now";
 
   return <Planner key={`${country}:${restoring}`} {...props} />;
@@ -137,9 +147,11 @@ function Planner({
   frequentTrips,
   initialTrip,
   initialResults,
+  showFarePreview,
   restoreError,
 }: Props) {
   const country = useCountry();
+  const { tripFocus, weatherFocus, setWeatherFocus } = useAssistantPlanner();
   const restored = initialResults?.country === country ? initialResults : null;
   const features = useServerFeatures();
   const router = useRouter();
@@ -188,6 +200,7 @@ function Planner({
   }, []);
 
   async function handleRouteSelect(routeId: string) {
+    setWeatherFocus(null);
     if (routeId !== activeRouteId) setRouteChanged(true);
     setActiveRouteId(routeId);
 
@@ -234,6 +247,7 @@ function Planner({
    * before a new search starts and whenever the form is edited.
    */
   function clearResults() {
+    setWeatherFocus(null);
     searchRef.current?.abort();
     searchRef.current = null;
     trafficCacheRef.current?.abort();
@@ -423,6 +437,10 @@ function Planner({
   // Use the active route for fare params, falling back to the first route.
   const fareRoute =
     routes.find((r) => r.id === activeRouteId) ?? routes[0] ?? null;
+  const preview = tripFocus?.preview;
+  const seedFares = preview && preview.tripHistoryId === tripHistoryId && preview.routeId === fareRoute?.id && !preview.faresUnavailable
+    ? preview.rides
+    : undefined;
 
   function handleViewFares() {
     if (!fareRoute || !tripHistoryId) return;
@@ -439,6 +457,7 @@ function Planner({
           sticky navbar. */}
       <div ref={plannerTopRef} aria-hidden="true" className="scroll-mt-(--app-header-height)" />
       <MapShell
+        mapId="planner-map"
         sidebar={ <>
           {plannerHeader}
           <RouteFinderForm
@@ -496,7 +515,9 @@ function Planner({
               square
               choreographed
               routeChanged={routeChanged}
-              overlayReserve={hasResults ? MAP_OVERLAY_RESERVE : null}
+              overlayReserve={hasResults ? (showFarePreview ? { ...MAP_OVERLAY_RESERVE, height: 470 } : MAP_OVERLAY_RESERVE) : null}
+              weatherFocus={weatherFocus}
+              onClearWeather={() => setWeatherFocus(null)}
               country={country}
               origin={origin}
               destination={destination}
@@ -508,7 +529,11 @@ function Planner({
               trafficLoading={trafficLoading}
             />
         }
-        overlay={hasResults && origin && destination && shownRoute ? (
+        overlay={weatherFocus ? (
+            <Panel className="bg-card">
+              <AssistantWeatherCard key={weatherFocus.revision} card={weatherFocus.card} embedded onDismiss={() => setWeatherFocus(null)} />
+            </Panel>
+          ) : hasResults && origin && destination && shownRoute ? (
               <RouteDetailCard
                 key={searchSequence}
                 route={shownRoute}
@@ -523,6 +548,9 @@ function Planner({
                 accessNote={accessNotes[0]}
                 canViewFares={Boolean(tripHistoryId)}
                 onViewFares={handleViewFares}
+                farePreview={showFarePreview && tripHistoryId && fareRoute ? (
+                  <PlannerFarePreview key={`${tripHistoryId}:${fareRoute.id}`} tripHistoryId={tripHistoryId} routeId={fareRoute.id} country={country} seed={seedFares} />
+                ) : undefined}
               />
           ) : null}
       />

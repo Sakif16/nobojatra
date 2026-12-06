@@ -79,7 +79,14 @@ test("model failures become messages a user can read", async () => {
 
   assert.equal((await failing({ env: {} })).status, 503);
   assert.match((await failing({ fetch: async () => new Response("", { status: 401 }) })).userMessage, /not set up correctly/);
-  assert.equal((await failing({ fetch: async () => new Response("", { status: 429 }) })).status, 429);
+  const busy = await failing({ fetch: async () => new Response("", { status: 429 }) });
+  assert.equal(busy.status, 429);
+  assert.match(busy.userMessage, /try again in a minute/);
+  const monthlyLimit = await failing({
+    fetch: async () => Response.json({ error: "You have reached your monthly usage limit. Add credits to continue." }, { status: 429 }),
+  });
+  assert.equal(monthlyLimit.status, 429);
+  assert.equal(monthlyLimit.userMessage, "The trip assistant has reached its monthly AI usage limit. Please try again once credits are available.");
   assert.match((await failing({ fetch: async () => new Response("", { status: 500 }) })).userMessage, /unavailable/);
   assert.match((await failing({ fetch: async () => { throw Object.assign(new Error("t"), { name: "TimeoutError" }); } })).userMessage, /took too long/);
   assert.match((await failing({ fetch: async () => new Response("not json") })).userMessage, /could not be read/);
@@ -217,6 +224,7 @@ test("plan_trip plans, prices, and shows the result as a card", async () => {
   assert.equal(calls.plan[0].passengerCount, 2);
   assert.equal(calls.plan[0].departureMode, "now");
   assert.deepEqual(calls.fares, [["trip-1", "route-1"]]);
+  assert.deepEqual(events.find(({ type }) => type === "open-map"), { type: "open-map", tripHistoryId: "trip-1", routeId: "route-1" });
 
   const card = events.find((event) => event.type === "card").card;
   assert.equal(card.kind, "trip");
@@ -425,7 +433,7 @@ test("a turn runs the tool the model asks for, then replies", async () => {
     now: new Date("2026-11-16T10:00:00Z"),
   });
 
-  assert.deepEqual(events.map((event) => event.type), ["status", "status", "status", "status", "card", "context", "reply", "suggestions", "context"]);
+  assert.deepEqual(events.map((event) => event.type), ["status", "status", "status", "status", "card", "open-map", "context", "reply", "suggestions", "context"]);
   assert.equal(events.find((event) => event.type === "reply").text, "Route 1 is fastest; Bike is cheapest at ৳90–110.");
   assert.equal(events.at(-1).context.currentTrip.tripHistoryId, "trip-1");
   assert.deepEqual(usage.usage, { calls: 2, input: 2400, output: 55 });
@@ -443,7 +451,7 @@ test("a turn runs the tool the model asks for, then replies", async () => {
   assert.match(system, /Bangladesh/);
   assert.match(system, /2026-11-16 16:00/);
   assert.deepEqual(prompts[0].tools.map((tool) => tool.function.name), [
-    "plan_trip", "get_fares", "compare_trip", "get_account", "get_scheduled_trips", "get_weather", "get_traffic", "ask_question",
+    "plan_trip", "show_route_on_map", "get_fares", "compare_trip", "get_account", "get_scheduled_trips", "get_weather", "get_traffic", "ask_question",
   ]);
   assert.doesNotMatch(second.at(-1).content, /House 9|Road 4/);
 });
@@ -559,8 +567,8 @@ const nextServer = {
   NextResponse: { json: (body, init = {}) => Response.json(body, init) },
 };
 
-function endpoint({ signedIn = true, chat, profile = null, store = assistantStore(), userId = "user-1", information = {}, searchPlaces } = {}) {
-  const handlers = { search: [], routes: [], fares: [] };
+function endpoint({ signedIn = true, chat, profile = null, store = assistantStore(), userId = "user-1", information = {}, searchPlaces, savePlan } = {}) {
+  const handlers = { search: [], routes: [], fares: [], selections: [] };
   const json = (body, status = 200) => Response.json(body, { status });
   const route = load("app/api/assistant/route.ts", {
     "next/server": nextServer,
@@ -573,6 +581,7 @@ function endpoint({ signedIn = true, chat, profile = null, store = assistantStor
     "@/app/api/trip-input/place-search/route": { GET: async (req) => { handlers.search.push(req); return json({ success: true, data: searchPlaces?.(req) ?? [{ label: "Gulshan, Dhaka", lat: 23.79, lng: 90.41, importance: 0.6 }] }); } },
     "@/app/api/trip-input/routes/route": { POST: async (req) => { handlers.routes.push(req); return json({ success: true, data: { routes: ROUTES, tripHistoryId: "trip-1" } }); } },
     "@/app/api/fares/route": { POST: async (req) => { handlers.fares.push(req); return json(FARES); } },
+    "@/app/api/trip-input/select/route": { POST: async (req) => { handlers.selections.push(req); return savePlan ? savePlan(req) : json({ success: true, tripHistoryId: "trip-1" }); } },
     ...budget(),
   });
   return { POST: route.POST, handlers, store };
@@ -616,7 +625,7 @@ test("the endpoint streams a full answer using the app's own endpoints, with the
     assert.equal(response.status, 200);
     assert.match(response.headers.get("content-type"), /ndjson/);
     const stream = await events(response);
-    assert.deepEqual(stream.map((event) => event.type).filter((type) => !["status", "context", "delta"].includes(type)), ["conversation", "card", "reply", "suggestions", "done"]);
+    assert.deepEqual(stream.map((event) => event.type).filter((type) => !["status", "context", "delta"].includes(type)), ["conversation", "card", "open-map", "reply", "suggestions", "done"]);
     assert.equal(api.store.docs[0].messages.length, 2);
     assert.equal(stream.find((event) => event.type === "card").card.passengers, 2);
 
@@ -633,6 +642,52 @@ test("the endpoint streams a full answer using the app's own endpoints, with the
   } finally {
     process.env.OLLAMA_API_KEY = previous.key;
     globalThis.fetch = previous.fetch;
+  }
+});
+
+test("chat commands open the existing route and save a ride through the planner endpoint", async () => {
+  const previous = process.env.OLLAMA_API_KEY;
+  process.env.OLLAMA_API_KEY = "test-key";
+  try {
+    let modelCalls = 0;
+    const api = endpoint({
+      chat: async () => {
+        const usage = { input: 10, output: 10 };
+        if (++modelCalls === 1) return { content: "", toolCalls: [{ name: "plan_trip", arguments: { origin: "Gulshan", destination: "Banani" } }], usage };
+        assert.equal(modelCalls, 2);
+        return { content: "The route is ready.", toolCalls: [], usage };
+      },
+      savePlan: async (request) => (await request.clone().json()).provider === "premier"
+        ? Response.json({ success: false, message: "That vehicle is no longer available." }, { status: 422 })
+        : Response.json({ success: true, tripHistoryId: "trip-1" }),
+    });
+    const planned = await events(await post(api, { message: "Create a route from Gulshan to Banani on the map" }));
+    const { id: conversationId } = planned.find((event) => event.type === "conversation");
+    assert.deepEqual(planned.find((event) => event.type === "open-map"), { type: "open-map", tripHistoryId: "trip-1", routeId: "route-1" });
+
+    const mapped = await events(await post(api, { conversationId, message: "Show route 2 in the map" }));
+    assert.deepEqual(mapped.find((event) => event.type === "open-map"), { type: "open-map", tripHistoryId: "trip-1", routeId: "route-2" });
+    assert.equal(api.handlers.routes.length, 1);
+
+    const disputed = await events(await post(api, { conversationId, message: "Confirm this trip" }));
+    const choice = disputed.find((event) => event.type === "card").card;
+    assert.equal(choice.kind, "question");
+    assert.ok(choice.options.includes("Save Go on route 2"));
+    assert.equal(api.handlers.selections.length, 0);
+
+    const saved = await events(await post(api, { conversationId, message: "Save Go on route 2" }));
+    assert.deepEqual(saved.find((event) => event.type === "card").card, { kind: "saved-plan", tripHistoryId: "trip-1" });
+    assert.match(saved.find((event) => event.type === "reply").text, /saved your plan with Go/);
+    assert.equal(api.handlers.selections[0].headers.get("cookie"), "session=abc");
+    assert.deepEqual(await api.handlers.selections[0].json(), { tripHistoryId: "trip-1", routeId: "route-2", provider: "go", vehicleType: "car" });
+    assert.equal(api.store.docs[0].messages.at(-1).cards[0].kind, "saved-plan");
+
+    const unavailable = await events(await post(api, { conversationId, message: "Confirm Premier" }));
+    assert.equal(unavailable.some((event) => event.type === "card" && event.card.kind === "saved-plan"), false);
+    assert.match(unavailable.find((event) => event.type === "reply").text, /no longer available/);
+    assert.equal(modelCalls, 2);
+  } finally {
+    if (previous === undefined) delete process.env.OLLAMA_API_KEY; else process.env.OLLAMA_API_KEY = previous;
   }
 });
 
@@ -708,20 +763,43 @@ test("weather routes cross-country place searches through the signed-in session 
   const answers = [
     { content: "", toolCalls: [{ name: "get_weather", arguments: { place: "London", country: "UK" } }] },
     { content: "It is 12°C in London.", toolCalls: [] },
+    { content: "", toolCalls: [{ name: "get_weather", arguments: { place: "London", country: "UK", presentation: "overview" } }] },
+    { content: "হালকা বৃষ্টি হচ্ছে।", toolCalls: [] },
   ];
   try {
     const api = endpoint({
       profile: { country: "BD" },
       searchPlaces: () => [{ label: "London, United Kingdom", lat: 51.5, lng: -0.12, importance: 0.8 }],
-      information: { currentWeather: async () => ({ kind: "current", observedAt: "2026-11-16T10:00:00Z", temperatureCelsius: 12 }) },
-      chat: async () => ({ ...answers.shift(), usage: { input: 1, output: 1 } }),
+      information: { currentWeather: async () => ({
+        kind: "current", observedAt: "2026-11-16T10:00:00Z", temperatureCelsius: 12,
+        conditionDescription: "light rain", feelsLikeCelsius: 10, humidityPercent: 80,
+        windKmh: 13, precipitationMmPerHour: 0.5, precipitationChancePercent: null, visibilityMeters: null,
+      }) },
+      chat: async ({ messages }) => {
+        if (answers.length === 1) assert.ok(messages.some(({ content }) => /Weather shown earlier: .*light rain/.test(content)));
+        return { ...answers.shift(), usage: { input: 1, output: 1 } };
+      },
     });
     const response = await events(await post(api, { message: "What's the weather in London?" }));
     assert.equal(response.find((event) => event.type === "reply").text, "It is 12°C in London.");
+    const card = response.find(({ type }) => type === "card").card;
+    assert.equal(card.kind, "weather");
+    assert.equal(card.language, "en");
+    assert.equal(card.timeZone, "Europe/London");
+    assert.deepEqual(card.map, { country: "UK", lat: 51.5, lng: -0.12 });
+    assert.deepEqual(api.store.docs[0].messages[1].cards, [card]);
     assert.equal(new URL(api.handlers.search[0].url).searchParams.get("country"), "UK");
     assert.equal(api.handlers.search[0].headers.get("cookie"), "session=abc");
     assert.equal(api.store.docs[0].country, "BD");
     assert.equal(api.handlers.routes.length, 0);
+
+    const overview = await events(await post(api, { message: "লন্ডনের আবহাওয়া" }));
+    assert.equal(overview.find(({ type }) => type === "reply").text, "");
+    assert.equal(overview.find(({ type }) => type === "card").card.language, "bn");
+    assert.equal(answers.length, 1);
+    const conversationId = overview.find(({ type }) => type === "conversation").id;
+    const followup = await events(await post(api, { message: "ওই সময় কি বৃষ্টি হচ্ছিল?", conversationId }));
+    assert.equal(followup.find(({ type }) => type === "reply").text, "হালকা বৃষ্টি হচ্ছে।");
   } finally {
     if (previous.model === undefined) delete process.env.OLLAMA_API_KEY; else process.env.OLLAMA_API_KEY = previous.model;
     if (previous.weather === undefined) delete process.env.OPENWEATHER_API_KEY; else process.env.OPENWEATHER_API_KEY = previous.weather;

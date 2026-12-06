@@ -180,7 +180,7 @@ function TripDecisions({ comparison }: { comparison: TripComparison }) {
   );
 }
 
-export function TripResult({ card, pricedAt, onRoute, onRefresh, onCompare, onPick, onNavigate, disabled }: {
+export function TripResult({ card, pricedAt, onRoute, onRefresh, onCompare, onPick, onNavigate, onOpenPlanner, disabled }: {
   card: TripCard;
   pricedAt: string | null;
   onRoute: (number: number) => void;
@@ -188,6 +188,7 @@ export function TripResult({ card, pricedAt, onRoute, onRefresh, onCompare, onPi
   onCompare: () => void;
   onPick: PickPlace;
   onNavigate: () => void;
+  onOpenPlanner: () => void;
   disabled: boolean;
 }) {
   const [bookmark, setBookmark] = useState<SaveState>({ status: "idle" });
@@ -286,7 +287,7 @@ export function TripResult({ card, pricedAt, onRoute, onRefresh, onCompare, onPi
       {card.notes.map((note) => <p key={note} className="mt-1 text-[11px] text-muted-foreground">{note}</p>)}
 
       <div className="mt-3 flex flex-wrap gap-2">
-        <Link href={`/?${query}`} onClick={onNavigate} className={buttonVariants({ size: "sm", className: "gap-1" })}>
+        <Link href={`/?${query}&showFares=1#planner-map`} onClick={() => { onOpenPlanner(); onNavigate(); }} className={buttonVariants({ size: "sm", className: "gap-1" })}>
           Open in planner <ArrowRight className="size-3.5" aria-hidden />
         </Link>
         <Link href={`/fares?${query}&sort=best`} onClick={onNavigate} className={buttonVariants({ variant: "outline", size: "sm" })}>

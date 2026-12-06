@@ -4,10 +4,8 @@ Makes trip-assistant chats survive a page reload and follow the account to
 other devices. Builds on [AI_ASSISTANT_PLAN.md](AI_ASSISTANT_PLAN.md).
 Written 2026-11-16 and revised 2026-11-17, before any code.
 
-**Voice input is not part of this version.** It was planned and then dropped
-on 2026-11-17. The microphone stays blocked by the app's
-`Permissions-Policy`, as it is today. If voice comes back, see "Voice, if it
-returns" at the end.
+Voice input was deferred from the original v2 release and added later. See
+[Voice input](#voice-input) for the current integration.
 
 ## Status (2026-11-17): built and tested
 
@@ -56,7 +54,7 @@ about $0.004.
 | Chat history | **Always on.** Every chat is stored against the account; there is no opt-out |
 | Retention | Chats are deleted 30 days after their last message. At most 20 chats per user and 50 messages per chat |
 | Scope per country | A chat belongs to the country it was started in, like saved trips. The panel shows chats for the current country only |
-| Voice | Not now |
+| Voice | Deferred from the original v2 release |
 | Also in this version (agreed 2026-11-17) | Suggested next steps under each trip card, a Stop button while the assistant answers, and replies that appear word by word |
 
 ## How it changes
@@ -136,6 +134,11 @@ message time, with a **Refresh** button.
   call.
 - **Save, Open in planner and All fares** keep working on old cards, because
   they point at the stored trip.
+
+New trip requests open the planned route automatically with a preview of
+eligible fare estimates. Selecting a route alternative loads its own prices.
+Weather lookups pin the resolved place in the planner and show the observation
+or forecast in the map card. Whole-day forecasts include selectable times.
 
 ## Panel changes
 
@@ -279,28 +282,22 @@ Use headless Chromium and a throwaway account deleted afterwards, as before.
   replaces what was streamed. Stream events gain `delta`, `reset` and
   `suggestions`.
 
-## Voice, if it returns
+## Voice input
 
-The sibling project `q-cosmetics-ai` already solved this, so follow it rather
-than the browser's speech recognition:
+The chat microphone uses `MediaRecorder` and converts up to 30 seconds of
+audio to 16 kHz mono WAV. The signed-in `/api/assistant/transcribe` endpoint
+passes audio to Groq's `whisper-large-v3`. Set `GROQ_API_KEY` on the server to
+show the microphone. `DEMO_BUDGET_GROQ` defaults to 200 Groq requests per day.
 
-1. **Recording:** record with `MediaRecorder` and convert to 16 kHz mono WAV
-   in the browser, so the format is the same in every browser, Firefox and
-   iPhone included.
-2. **Transcription:** send the audio to a server endpoint, which transcribes
-   it through OpenRouter (`google/gemini-3.5-transcribe`). It was the most
-   accurate of eight models on Bangla there; Whisper returned empty text for
-   Bangla, and Ollama Cloud can't take audio. It needs an
-   `OPENROUTER_API_KEY` in this project's `.env` and is billed per
-   recording.
-3. **No language switch:** the model detects Bangla or English itself.
-4. **Recording screen:** a level meter, a 110-second cap, Discard and Send,
-   and clear messages for a blocked mic, a missing mic, no speech, and no
-   credit.
-5. **The model is told the message was spoken**, so it asks about a misheard
-   place rather than guessing.
-6. **Microphone permission:** change `microphone=()` to `microphone=(self)`
-   in `next.config.ts`, and update `tests/auth-guards.test.mjs` to match.
+Voice input defaults to Auto for English and Bangla. If Groq guesses another
+language in an otherwise clear recording, the server retries with each
+supported language. A retry must have a clear lead over the other readings.
+Choosing English or Bangla sends that hint directly and applies it to subsequent
+recordings in the open assistant. Silent, low-confidence, and ambiguous clips
+get a request to record again. Clear transcripts enter the editable composer.
+Sending that draft runs the normal assistant turn. The app does not store recordings.
+The browser requests microphone access when the user starts recording, on the
+app's own origin.
 
 ## Risks
 
