@@ -183,19 +183,22 @@ const FARES = {
   ],
 };
 
-function toolContext({ search, planRoutes, getFares } = {}) {
+function toolContext({ search, planRoutes, getFares, information } = {}) {
   const events = [];
   const calls = { plan: [], fares: [] };
   const context = {
     country: "BD",
     defaultPassengers: 2,
+    priority: "time",
+    now: new Date("2026-11-16T10:00:00Z"),
     savedPlaces: [{ label: "Home", place: { label: "Home address, Dhaka", lat: 23.75, lng: 90.38 } }],
     state: { resolvedPlaces: {}, currentTrip: null },
     emit: (event) => events.push(event),
     deps: {
       searchPlaces: search ?? (async (query) => ({ ok: true, results: [{ label: `${query}, Dhaka`, lat: 23.79, lng: 90.41, importance: 0.5 }] })),
       planRoutes: async (payload) => { calls.plan.push(payload); return planRoutes ? planRoutes(payload) : { status: 200, body: { success: true, data: { routes: ROUTES, tripHistoryId: "trip-1" } } }; },
-      getFares: async (tripHistoryId, routeId) => { calls.fares.push([tripHistoryId, routeId]); return getFares ? getFares() : { status: 200, body: FARES }; },
+      getFares: async (tripHistoryId, routeId) => { calls.fares.push([tripHistoryId, routeId]); return getFares ? getFares(tripHistoryId, routeId) : { status: 200, body: FARES }; },
+      information,
     },
   };
   return { context, events, calls };
@@ -331,6 +334,69 @@ test("get_fares switches route on the trip already planned", async () => {
   assert.match(JSON.parse((await runTool({ name: "get_fares", arguments: { route_number: 5 } }, context)).content).message, /has 2 routes/);
 });
 
+test("a budget decision checks all routes and puts the eligible lowest-estimate ride first", async () => {
+  const { runTool } = tools();
+  const { context, calls, events } = toolContext({
+    getFares: async (_, route) => ({ status: 200, body: { ...FARES, results: route === "route-1"
+      ? [option("Local ride", 140), option("Premium", 250, { comfortScore: 5 })]
+      : [option("Bike", 50, { eligible: false }), option("Weather-blocked ride", 74, { weatherBlocked: true }), option("City car", 100)] } }),
+  });
+
+  const result = await runTool({ name: "plan_trip", arguments: { origin: "Home", destination: "Gulshan", decision: "budget" } }, context);
+  const summary = JSON.parse(result.content);
+  assert.deepEqual(calls.fares, [["trip-1", "route-1"], ["trip-1", "route-2"]]);
+  assert.equal(calls.plan.length, 1);
+  assert.equal(summary.shown_route, 2);
+  assert.equal(summary.comparison.budget.name, "City car");
+  assert.equal(summary.comparison.budget.fareText, "৳90–110");
+  assert.equal(summary.comparison.comfort.name, "Premium");
+  assert.equal(summary.comparison.routes[0].lowestFare.name, "Local ride");
+  assert.equal(events.find((event) => event.type === "card").card.rides[0].displayName, "City car");
+});
+
+test("comparison follow-ups reuse the trip and keep route guidance when some fare checks fail", async () => {
+  const { runTool } = tools();
+  const { context, calls } = toolContext({
+    getFares: async (_, route) => {
+      if (route === "route-2") throw new Error("Fare request did not complete");
+      return { status: 200, body: FARES };
+    },
+  });
+  assert.match(JSON.parse((await runTool({ name: "compare_trip", arguments: {} }, context)).content).message, /no trip to compare/);
+  await runTool({ name: "plan_trip", arguments: { origin: "Dhanmondi", destination: "Gulshan" } }, context);
+  const { comparison } = JSON.parse((await runTool({ name: "compare_trip", arguments: { decision: "fastest" } }, context)).content);
+  assert.equal(calls.plan.length, 1);
+  assert.equal(comparison.pricedRoutes, 1);
+  assert.equal(comparison.routes[1].faresChecked, false);
+  assert.equal(comparison.timeBasis, "route_estimates");
+  assert.deepEqual(comparison.fastest, { routeNumbers: [1], minutes: 9 });
+});
+
+test("time and distance decisions stay separate, including dwell time and ties", () => {
+  const { compareTripRoutes } = load("lib/assistant/trip-comparison.ts");
+  const routes = [ROUTES[0], ROUTES[1], { id: "route-3", rank: 3, durationMin: 10, distanceKm: 8.7 }];
+  const fares = [1200, 480, 480].map((seconds, index) => ({
+    country: "BD",
+    trip: { dwellDurationMin: 5, tollShare: index === 1 ? 0.1 : undefined },
+    map: { traffic: { totals: { durationInTrafficSec: seconds } } },
+    results: [option(`Car ${index + 1}`, 100 + 2 * index, { comfortScore: 5, ranking: { rank: 1, adjustedDurationMin: index ? 13 + index : 25 } })],
+  }));
+  const { comparison, preferredRouteNumber } = compareTripRoutes(routes, fares, "BD", "fastest", "cost");
+  assert.equal(preferredRouteNumber, 2);
+  assert.equal(comparison.timeBasis, "with_traffic");
+  assert.deepEqual(comparison.fastest, { routeNumbers: [2, 3], minutes: 13 });
+  assert.deepEqual(comparison.shortest, { routeNumbers: [1, 3], km: 8.7 });
+  assert.equal(comparison.fastestRide.name, "Car 2");
+  assert.equal(comparison.routes[1].includesTolls, true);
+  assert.equal(comparison.closeBudgetOptions.length, 2);
+  assert.equal(comparison.comfortTied, true);
+  assert.equal(compareTripRoutes(routes, fares, "BD", "priority", "cost").preferredRouteNumber, 1);
+
+  const partial = compareTripRoutes(routes, [fares[0], null, fares[2]], "BD", "fastest", "cost");
+  assert.deepEqual(partial.comparison.fastest, { routeNumbers: [1], minutes: 9 });
+  assert.equal(partial.comparison.fastestRide, null);
+});
+
 // ── A whole turn ──
 
 const turnModule = () => load("lib/assistant/turn.ts");
@@ -376,7 +442,40 @@ test("a turn runs the tool the model asks for, then replies", async () => {
   assert.doesNotMatch(system, /House 9|Road 4/);
   assert.match(system, /Bangladesh/);
   assert.match(system, /2026-11-16 16:00/);
-  assert.deepEqual(prompts[0].tools.map((tool) => tool.function.name), ["plan_trip", "get_fares"]);
+  assert.deepEqual(prompts[0].tools.map((tool) => tool.function.name), [
+    "plan_trip", "get_fares", "compare_trip", "get_account", "get_scheduled_trips", "get_weather", "get_traffic", "ask_question",
+  ]);
+  assert.doesNotMatch(second.at(-1).content, /House 9|Road 4/);
+});
+
+test("a question offers a bounded set of distinct choices and pauses other requested tools", async () => {
+  const { runTool } = tools();
+  const { context, calls } = toolContext();
+  const invalid = await runTool({ name: "ask_question", arguments: { question: "Where from?", options: ["Home", "home", 42] } }, context);
+  assert.equal(JSON.parse(invalid.content).status, "error");
+  assert.equal(invalid.stop, undefined);
+
+  const { runAssistantTurn } = turnModule();
+  const events = [];
+  const result = await runAssistantTurn({
+    history: [{ role: "user", content: "Plan a trip to Gulshan" }],
+    context: {}, profile: PROFILE, deps: context.deps,
+    chat: async () => ({
+      content: "", usage: { input: 1, output: 1 },
+      toolCalls: [
+        { name: "plan_trip", arguments: { origin: "Home", destination: "Gulshan" } },
+        { name: "ask_question", arguments: { question: " Where should the trip start? ", options: [" Home   address ", "Home address", "Work", "Station", "Library", "Airport"] } },
+      ],
+    }),
+    emit: (event) => events.push(event),
+  });
+  assert.deepEqual(calls.plan, []);
+  assert.equal(result.usage.calls, 1);
+  assert.deepEqual(result.suggestions, []);
+  assert.deepEqual(events.find((event) => event.type === "card").card, {
+    kind: "question", question: "Where should the trip start?", options: ["Home address", "Work", "Station", "Library"],
+  });
+  assert.equal(result.reply, "Where should the trip start?");
 });
 
 test("a turn stops after four model calls, and a choice ends it without one", async () => {
@@ -460,17 +559,18 @@ const nextServer = {
   NextResponse: { json: (body, init = {}) => Response.json(body, init) },
 };
 
-function endpoint({ signedIn = true, chat, profile = null, store = assistantStore(), userId = "user-1" } = {}) {
+function endpoint({ signedIn = true, chat, profile = null, store = assistantStore(), userId = "user-1", information = {}, searchPlaces } = {}) {
   const handlers = { search: [], routes: [], fares: [] };
   const json = (body, status = 200) => Response.json(body, { status });
   const route = load("app/api/assistant/route.ts", {
     "next/server": nextServer,
     "@/lib/auth": { auth: { api: { getSession: async () => (signedIn ? { user: { id: userId, name: "Private Name", email: "private@example.com" } } : null) } } },
     "@/lib/assistant/conversations": store.storage,
+    "@/lib/assistant/information-data": { createInformationSources: (account) => ({ account, ...information }) },
     "@/lib/assistant/ollama": { ...ollama(), ...(chat ? { ollamaChat: chat } : {}) },
     "@/lib/mongodb": async () => {},
     "@/models/UserProfile": { findOne: () => ({ select: () => ({ lean: async () => profile }) }) },
-    "@/app/api/trip-input/place-search/route": { GET: async (req) => { handlers.search.push(req); return json({ success: true, data: [{ label: "Gulshan, Dhaka", lat: 23.79, lng: 90.41, importance: 0.6 }] }); } },
+    "@/app/api/trip-input/place-search/route": { GET: async (req) => { handlers.search.push(req); return json({ success: true, data: searchPlaces?.(req) ?? [{ label: "Gulshan, Dhaka", lat: 23.79, lng: 90.41, importance: 0.6 }] }); } },
     "@/app/api/trip-input/routes/route": { POST: async (req) => { handlers.routes.push(req); return json({ success: true, data: { routes: ROUTES, tripHistoryId: "trip-1" } }); } },
     "@/app/api/fares/route": { POST: async (req) => { handlers.fares.push(req); return json(FARES); } },
     ...budget(),
@@ -533,6 +633,98 @@ test("the endpoint streams a full answer using the app's own endpoints, with the
   } finally {
     process.env.OLLAMA_API_KEY = previous.key;
     globalThis.fetch = previous.fetch;
+  }
+});
+
+test("account details stream and survive reopening without putting private values into model history", async () => {
+  const previous = process.env.OLLAMA_API_KEY;
+  process.env.OLLAMA_API_KEY = "test-key";
+  const prompts = [];
+  const completion = (content, toolCalls = []) => ({ content, toolCalls, usage: { input: 1, output: 1 } });
+  const answers = [
+    completion("", [
+      { name: "get_account", arguments: { section: "profile", field: "email" } },
+      { name: "get_account", arguments: { section: "saved_places", label: "Home" } },
+    ]),
+    completion("Your email and saved Home address are shown in the chat."),
+    completion("You can edit saved places in Profile."),
+  ];
+  try {
+    const address = "101 Private Lane, Dhaka";
+    const api = endpoint({
+      profile: { country: "BD", savedPlaces: [{ label: "Home", place: { label: address, lat: 23.73, lng: 90.39 } }] },
+      chat: async ({ messages }) => { prompts.push(structuredClone(messages)); return answers.shift(); },
+    });
+    const answer = await events(await post(api, { message: "What are my account email and Home address?" }));
+    assert.deepEqual(answer.filter((event) => event.type === "card").map((event) => event.card.fields[0].value), ["private@example.com", address]);
+    assert.equal(api.store.docs[0].messages[1].cards.length, 2);
+    await events(await post(api, { conversationId: answer[0].id, message: "Where do I edit that?" }));
+    assert.doesNotMatch(JSON.stringify(prompts), /101 Private Lane|private@example\.com|Private Name|user-1/);
+    assert.equal(api.handlers.routes.length, 0);
+  } finally {
+    if (previous === undefined) delete process.env.OLLAMA_API_KEY; else process.env.OLLAMA_API_KEY = previous;
+  }
+});
+
+test("a saved question and the selected visible answer continue the same trip request", async () => {
+  const previous = process.env.OLLAMA_API_KEY;
+  process.env.OLLAMA_API_KEY = "test-key";
+  const promptHistory = [];
+  const question = "Where are you starting from?";
+  const answers = [
+    { content: "", toolCalls: [{ name: "ask_question", arguments: { question, options: ["Home", "Work"] } }] },
+    { content: "", toolCalls: [{ name: "plan_trip", arguments: { origin: "Work", destination: "Gulshan" } }] },
+    { content: "Here are the routes from Work to Gulshan.", toolCalls: [] },
+  ];
+  try {
+    const work = { label: "Work address, Dhaka", lat: 23.74, lng: 90.38 };
+    const api = endpoint({
+      profile: { country: "BD", savedPlaces: [{ label: "Work", place: work }] },
+      chat: async ({ messages }) => { promptHistory.push(structuredClone(messages)); return { ...answers.shift(), usage: { input: 1, output: 1 } }; },
+    });
+    const asked = await events(await post(api, { message: "Plan a trip to Gulshan." }));
+    const card = asked.find((event) => event.type === "card").card;
+    assert.equal(card.kind, "question");
+    assert.deepEqual(api.store.docs[0].messages[1].cards, [card]);
+    assert.equal(api.handlers.routes.length, 0);
+
+    const continued = await events(await post(api, { conversationId: asked[0].id, message: card.options[1] }));
+    assert.equal(continued.find((event) => event.type === "card").card.kind, "trip");
+    assert.deepEqual((await api.handlers.routes[0].json()).origin, work);
+    assert.deepEqual(promptHistory[1].slice(-3), [
+      { role: "user", content: "Plan a trip to Gulshan." },
+      { role: "assistant", content: question },
+      { role: "user", content: "Work" },
+    ]);
+  } finally {
+    if (previous === undefined) delete process.env.OLLAMA_API_KEY; else process.env.OLLAMA_API_KEY = previous;
+  }
+});
+
+test("weather routes cross-country place searches through the signed-in session without changing the planner country", async () => {
+  const previous = { model: process.env.OLLAMA_API_KEY, weather: process.env.OPENWEATHER_API_KEY };
+  process.env.OLLAMA_API_KEY = "test-key";
+  process.env.OPENWEATHER_API_KEY = "test-key";
+  const answers = [
+    { content: "", toolCalls: [{ name: "get_weather", arguments: { place: "London", country: "UK" } }] },
+    { content: "It is 12°C in London.", toolCalls: [] },
+  ];
+  try {
+    const api = endpoint({
+      profile: { country: "BD" },
+      searchPlaces: () => [{ label: "London, United Kingdom", lat: 51.5, lng: -0.12, importance: 0.8 }],
+      information: { currentWeather: async () => ({ kind: "current", observedAt: "2026-11-16T10:00:00Z", temperatureCelsius: 12 }) },
+      chat: async () => ({ ...answers.shift(), usage: { input: 1, output: 1 } }),
+    });
+    const response = await events(await post(api, { message: "What's the weather in London?" }));
+    assert.equal(response.find((event) => event.type === "reply").text, "It is 12°C in London.");
+    assert.equal(new URL(api.handlers.search[0].url).searchParams.get("country"), "UK");
+    assert.equal(api.handlers.search[0].headers.get("cookie"), "session=abc");
+    assert.equal(api.store.docs[0].country, "BD");
+    assert.equal(api.handlers.routes.length, 0);
+  } finally {
+    if (previous.model === undefined) delete process.env.OLLAMA_API_KEY; else process.env.OLLAMA_API_KEY = previous.model;
+    if (previous.weather === undefined) delete process.env.OPENWEATHER_API_KEY; else process.env.OPENWEATHER_API_KEY = previous.weather;
   }
 });
 

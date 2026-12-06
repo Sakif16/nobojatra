@@ -10,7 +10,7 @@ import { readJson } from "@/lib/read-json";
 import { getErrorMessage } from "@/lib/request-error";
 import { DEFAULT_STOP_DWELL_MINUTES } from "@/lib/trip-input";
 import { cn } from "@/lib/utils";
-import type { PlaceChoiceCard, ResolvedPlace, RideSummary, TripCard } from "@/lib/assistant/types";
+import type { AccountDetailsCard, PlaceChoiceCard, QuestionCard, ResolvedPlace, RideSummary, TripCard, TripComparison } from "@/lib/assistant/types";
 
 /**
  * The assistant's answers, drawn by the app rather than written by the model.
@@ -23,6 +23,47 @@ const sameName = (query: string, label: string) =>
   shortName(label).toLowerCase().replace(/['’`.\-]/g, "") === query.trim().toLowerCase().replace(/['’`.\-]/g, "");
 
 type PickPlace = (query: string, place: ResolvedPlace) => void;
+
+export function AccountDetails({ card }: { card: AccountDetailsCard }) {
+  return (
+    <div className="rounded-xl border border-border bg-background/50 p-3">
+      <h3 className="text-sm font-medium text-foreground">{card.title}</h3>
+      <dl className="mt-2 space-y-2 text-sm">
+        {card.fields.map(({ label, value }, index) => (
+          <div key={index}>
+            <dt className="text-xs text-muted-foreground">{label}</dt>
+            <dd className="wrap-break-word text-foreground">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
+export function QuestionChoices({ card, onAnswer, onWrite, disabled }: {
+  card: QuestionCard;
+  onAnswer: (answer: string) => void;
+  onWrite: () => void;
+  disabled: boolean;
+}) {
+  return (
+    <fieldset disabled={disabled} className="min-w-0 rounded-xl border border-border bg-background/50 px-3 pt-1.5 pb-3">
+      <legend className="max-w-full px-1 text-sm font-medium wrap-break-word text-foreground">{card.question}</legend>
+      <div className="flex flex-wrap gap-1.5">
+        {card.options.map((answer) => (
+          <button key={answer} type="button" onClick={() => onAnswer(answer)} className="max-w-full rounded-lg border border-primary/40 px-3 py-2 text-left text-xs wrap-break-word text-primary hover:bg-primary/10 focus-visible:outline-2 focus-visible:outline-ring disabled:border-border disabled:text-muted-foreground">
+            {answer}
+          </button>
+        ))}
+      </div>
+      {!disabled && (
+        <button type="button" onClick={onWrite} className="mt-2 rounded text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
+          Type another answer
+        </button>
+      )}
+    </fieldset>
+  );
+}
 
 export function PlaceChoice({ card, onPick, disabled }: { card: PlaceChoiceCard; onPick: PickPlace; disabled: boolean }) {
   return (
@@ -99,11 +140,52 @@ function RideRow({ ride, card, onNavigate }: { ride: RideSummary; card: TripCard
   );
 }
 
-export function TripResult({ card, pricedAt, onRoute, onRefresh, onPick, onNavigate, disabled }: {
+function TripDecisions({ comparison }: { comparison: TripComparison }) {
+  const highlight = comparison.priority ?? comparison.decision;
+  const budgetRoute = comparison.routes.find((route) => route.routeNumber === comparison.budget?.routeNumber);
+  const routes = (numbers: number[]) => `${numbers.length === 1 ? "Route" : "Routes"} ${numbers.join(", ")}`;
+  const rows = [
+    { key: "budget", label: "Lowest estimated fare", value: comparison.budget
+      ? `Route ${comparison.budget.routeNumber} · ${comparison.budget.name} · ${comparison.budget.fareText}` : "No eligible fare estimate" },
+    { key: "comfort", label: "Highest comfort", value: comparison.comfort
+      ? `Route ${comparison.comfort.routeNumber} · ${comparison.comfort.name} · ${comparison.comfort.comfortScore}/5 · ${comparison.comfort.fareText}`
+      : "No eligible ride with a comfort rating" },
+    { key: "fastest", label: comparison.timeBasis === "with_traffic" ? "Fastest route with traffic" : "Fastest estimated route",
+      value: `${routes(comparison.fastest.routeNumbers)} · ${comparison.fastest.minutes} min` },
+    { key: "shortest", label: "Shortest route", value: `${routes(comparison.shortest.routeNumbers)} · ${comparison.shortest.km} km` },
+  ];
+  return (
+    <section aria-label="Trip comparison" className="mt-3 rounded-xl border border-border bg-card p-2.5 text-xs">
+      <dl className="space-y-1.5">
+        {rows.map(({ key, label, value }) => (
+          <div key={key}>
+            <dt className={key === highlight ? "font-semibold text-primary" : "font-medium text-muted-foreground"}>{label}</dt>
+            <dd className="text-foreground">{value}</dd>
+          </div>
+        ))}
+        {comparison.fastestRide && (
+          <div>
+            <dt className="font-medium text-muted-foreground">Fastest estimated ride</dt>
+            <dd className="text-foreground">Route {comparison.fastestRide.routeNumber} · {comparison.fastestRide.name} · {comparison.fastestRide.estimatedMinutes} min</dd>
+          </div>
+        )}
+      </dl>
+      {comparison.closeBudgetOptions.length > 0 && <p className="mt-2 text-muted-foreground">Some fare estimates are close or overlap.</p>}
+      {comparison.comfortTied && <p className="mt-1 text-muted-foreground">The comfort pick uses fare estimates to break ties.</p>}
+      {budgetRoute?.includesTolls && <p className="mt-1 text-muted-foreground">The lowest-fare route includes tolls, which may cost extra.</p>}
+      {comparison.pricedRoutes < comparison.routes.length && (
+        <p className="mt-1 text-muted-foreground">Fares checked for {comparison.pricedRoutes} of {comparison.routes.length} routes.</p>
+      )}
+    </section>
+  );
+}
+
+export function TripResult({ card, pricedAt, onRoute, onRefresh, onCompare, onPick, onNavigate, disabled }: {
   card: TripCard;
   pricedAt: string | null;
   onRoute: (number: number) => void;
   onRefresh: () => void;
+  onCompare: () => void;
   onPick: PickPlace;
   onNavigate: () => void;
   disabled: boolean;
@@ -175,21 +257,23 @@ export function TripResult({ card, pricedAt, onRoute, onRefresh, onPick, onNavig
               className="min-h-0 px-2.5 py-1 text-[11px]"
               buttonProps={{ disabled: disabled || route.id === card.routeId, onClick: () => onRoute(index + 1) }}
             >
-              Route {index + 1} · {route.distanceKm} km · {route.durationMin} min
+              Route {index + 1} · {route.distanceKm} km · {card.comparison?.routes[index]?.minutes ?? route.durationMin} min
             </Chip>
           ))}
         </div>
       )}
       {card.routes.length === 1 && (
-        <p className="mt-2 text-xs text-muted-foreground">{card.routes[0].distanceKm} km · {card.routes[0].durationMin} min</p>
+        <p className="mt-2 text-xs text-muted-foreground">{card.routes[0].distanceKm} km · {card.comparison?.routes[0]?.minutes ?? card.routes[0].durationMin} min</p>
       )}
+
+      {card.comparison && <TripDecisions comparison={card.comparison} />}
 
       {card.rides.length > 0 ? (
         <ul className="mt-2 space-y-0.5" aria-label="Ride options">
           {card.rides.map((ride) => <RideRow key={`${ride.provider}-${ride.vehicleType}-${card.routeId}`} ride={ride} card={card} onNavigate={onNavigate} />)}
         </ul>
       ) : (
-        <p className="mt-2 text-xs text-muted-foreground">No ride fits this trip right now.</p>
+        <p className="mt-2 text-xs text-muted-foreground">{card.faresUnavailable ? "Fares are unavailable for the selected route." : "No ride fits this trip right now."}</p>
       )}
 
       {card.unavailable.length > 0 && (
@@ -208,6 +292,11 @@ export function TripResult({ card, pricedAt, onRoute, onRefresh, onPick, onNavig
         <Link href={`/fares?${query}&sort=best`} onClick={onNavigate} className={buttonVariants({ variant: "outline", size: "sm" })}>
           All fares
         </Link>
+        {!card.comparison && (
+          <button type="button" disabled={disabled} onClick={onCompare} className={buttonVariants({ variant: "outline", size: "sm" })}>
+            Compare options
+          </button>
+        )}
         {bookmark.status === "saved" ? (
           <Link href="/saved-trips" onClick={onNavigate} className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "gap-1 text-primary")}>
             <Check className="size-3.5" aria-hidden /> In saved trips

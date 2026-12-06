@@ -4,12 +4,13 @@ import { isConfigured } from "@/lib/env";
 import { reportFailure, withRequestLogging } from "@/lib/error-reporting";
 import { createRateLimiter, getRateLimitHeaders } from "@/lib/rate-limit";
 import { readJsonObject } from "@/lib/request-body";
-import { resolveCountry } from "@/lib/country-config";
+import { resolveCountry, type CountryCode } from "@/lib/country-config";
 import dbConnect from "@/lib/mongodb";
 import UserProfile from "@/models/UserProfile";
 import { AssistantError, AssistantStopped, ollamaChat } from "@/lib/assistant/ollama";
 import { appendTurn, chatHistory, createChat, loadChat, tripFromCards, type LoadedChat } from "@/lib/assistant/conversations";
 import { normalizePlaceQuery } from "@/lib/assistant/places";
+import { createInformationSources, type InformationSources } from "@/lib/assistant/information-data";
 import { isInsideServiceArea } from "@/lib/trip-input";
 import { readAssistantRequest } from "@/lib/assistant/request";
 import { runAssistantTurn, TURN_DEADLINE_MS } from "@/lib/assistant/turn";
@@ -67,15 +68,15 @@ async function callEndpoint(
   return { status: response.status, body: parsed };
 }
 
-function endpointDeps(req: NextRequest, country: string, signal: AbortSignal): ToolDeps {
+function endpointDeps(req: NextRequest, country: CountryCode, signal: AbortSignal, information: InformationSources): ToolDeps {
   const cookie = req.headers.get("cookie") ?? "";
   const at = (path: string) => new URL(path, req.nextUrl.origin);
 
   return {
-    async searchPlaces(query) {
+    async searchPlaces(query, market = country) {
       const url = at("/api/trip-input/place-search");
       url.searchParams.set("query", query);
-      url.searchParams.set("country", country);
+      url.searchParams.set("country", market);
       const { status, body } = await callEndpoint(placeSearchHandler, url, cookie, undefined, signal);
       const value = body as { success?: boolean; data?: unknown; message?: unknown } | null;
 
@@ -92,6 +93,7 @@ function endpointDeps(req: NextRequest, country: string, signal: AbortSignal): T
     },
     planRoutes: (payload) => callEndpoint(routesHandler, at("/api/trip-input/routes"), cookie, payload, signal),
     getFares: (tripHistoryId, routeId) => callEndpoint(faresHandler, at("/api/fares"), cookie, { tripHistoryId, routeId }, signal),
+    information,
   };
 }
 
@@ -143,7 +145,7 @@ async function handlePost(req: NextRequest) {
   const cancellation = new AbortController();
   const deadline = AbortSignal.timeout(TURN_DEADLINE_MS);
   const signal = AbortSignal.any([req.signal, cancellation.signal, deadline]);
-  const deps = endpointDeps(req, country, signal);
+  const deps = endpointDeps(req, country, signal, createInformationSources(session.user, signal));
 
   // The chat: an existing one of this user's, in this country, with room, or
   // a new one. A pick or a Refresh is checked before anything is created.
@@ -221,6 +223,7 @@ async function handlePost(req: NextRequest) {
           deps,
           chat: (input) => ollamaChat(input),
           emit: capture,
+          now: startedAt,
           signal,
         });
         stored = { text: result.reply, cards: result.cards, suggestions: result.suggestions, error: false };

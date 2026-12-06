@@ -4,7 +4,7 @@ import { load, requirePackage } from "./support/load.mjs";
 
 // Exercise the installed Better Auth server with its memory adapter: no live
 // account, external email, provider call or database is involved.
-test("real auth enforces cookie flags, changes passwords, revokes other sessions, and clears logout cookies", async () => {
+test("real auth recovers session reads and enforces cookie and password security", async () => {
   const saved = {};
   const values = { MONGODB_URI: "mongodb://localhost:27017", BETTER_AUTH_SECRET: "offline-test-secret-that-is-at-least-32-characters", BETTER_AUTH_URL: "https://demo.example" };
   for (const key of Object.keys(values)) { saved[key] = process.env[key]; process.env[key] = values[key]; }
@@ -12,13 +12,21 @@ test("real auth enforces cookie flags, changes passwords, revokes other sessions
     const { memoryAdapter } = requirePackage("better-auth/adapters/memory");
     const database = { user: [], session: [], account: [], verification: [] };
     let resetToken;
+    let mongoUnavailable = false;
     const realAuth = requirePackage("better-auth");
     const { auth } = load("lib/auth.ts", {
       "better-auth": { ...realAuth, betterAuth: (options) => realAuth.betterAuth({
         ...options, emailAndPassword: { ...options.emailAndPassword, sendResetPassword: async ({ token }) => { resetToken = token; } },
       }) },
       "better-auth/api": requirePackage("better-auth/api"),
-      mongodb: { MongoClient: class { db() { return {}; } } },
+      mongodb: {
+        MongoClient: class {
+          db() { return {}; }
+          async connect() {
+            if (mongoUnavailable) throw new Error("MongoDB primary unavailable");
+          }
+        },
+      },
       "better-auth/adapters/mongodb": { mongodbAdapter: () => memoryAdapter(database) },
       "@/lib/account-cleanup": { deleteAccountData: async () => ({}) },
       "@/lib/mongodb": { MONGODB_DB: "offline-test" },
@@ -38,6 +46,14 @@ test("real auth enforces cookie flags, changes passwords, revokes other sessions
     assert.match(tokenCookie, /;\s*SameSite=Lax/i);
     assert.doesNotMatch(tokenCookie, /;\s*Domain=/i);
     const first = cookieFrom(signup);
+    mongoUnavailable = true;
+    const outage = await request("/get-session", undefined, first);
+    assert.equal(outage.status, 500);
+    mongoUnavailable = false;
+    const recovered = await request("/get-session", undefined, first);
+    assert.equal(recovered.status, 200);
+    assert.equal((await recovered.json()).user.email, credentials.email);
+
     const login = await request("/sign-in/email", credentials);
     assert.equal(login.status, 200);
     const second = cookieFrom(login);

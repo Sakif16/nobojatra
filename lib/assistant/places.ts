@@ -51,8 +51,8 @@ export const SAME_PLACE_KM = 1;
 const AREA_TYPES = new Set(["suburb", "neighbourhood", "quarter", "city_district", "borough", "city", "town", "village", "administrative"]);
 
 const SYNONYMS: Record<string, string[]> = {
-  home: ["home", "house", "my home", "my house"],
-  work: ["work", "office", "my work", "my office", "workplace"],
+  home: ["home", "house", "home address", "বাসা", "বাড়ি"],
+  work: ["work", "office", "work address", "office address", "workplace", "অফিস", "কর্মস্থল"],
 };
 
 export function normalizePlaceQuery(query: string) {
@@ -70,13 +70,22 @@ export function distanceKm(a: { lat: number; lng: number }, b: { lat: number; ln
   return 2 * 6371 * Math.asin(Math.sqrt(h));
 }
 
-function findSavedPlace(query: string, savedPlaces: SavedPlace[]) {
+export function isHomeOrWork(query: string) {
+  const wanted = normalizePlaceQuery(query);
+  return Object.values(SYNONYMS).some((aliases) => aliases.includes(wanted));
+}
+
+export function findSavedPlace(query: string, savedPlaces: SavedPlace[]) {
   const wanted = normalizePlaceQuery(query);
 
   return savedPlaces.find((saved) => {
     const label = normalizePlaceQuery(saved.label);
     return label === wanted || (SYNONYMS[label] ?? []).some((name) => normalizePlaceQuery(name) === wanted);
-  })?.place;
+  });
+}
+
+export function modelPlaceName(label: string, savedPlaces: SavedPlace[]) {
+  return savedPlaces.find((saved) => saved.place.label === label)?.label ?? (label.split(",")[0]?.trim() || label);
 }
 
 /** Step one: a place already known, or the search results to choose from. */
@@ -92,7 +101,7 @@ export async function lookupPlace(
   if (picked) return { status: "known", place: picked };
 
   const saved = findSavedPlace(query, savedPlaces);
-  if (saved) return { status: "known", place: saved };
+  if (saved) return { status: "known", place: saved.place };
 
   const found = await search(query.trim());
   return found.ok ? { status: "results", results: found.results } : { status: "error", message: found.message };

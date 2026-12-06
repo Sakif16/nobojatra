@@ -67,6 +67,40 @@ export type ChatDetail = { id: string; title: string; country: string; updatedAt
 
 export type RidePreference = "best" | "cheapest" | "comfort" | "seats";
 
+export type TripDecision = "overview" | "budget" | "comfort" | "fastest" | "shortest" | "priority";
+
+export type ComparedRide = {
+  routeNumber: number;
+  name: string;
+  fareText: string;
+  fareMid: number;
+  sourceLabel: string | null;
+  comfortScore: number;
+  estimatedMinutes: number | null;
+};
+
+export type TripComparison = {
+  decision: TripDecision;
+  priority: "budget" | "comfort" | "fastest" | null;
+  pricedRoutes: number;
+  timeBasis: "with_traffic" | "route_estimates";
+  routes: {
+    routeNumber: number;
+    minutes: number;
+    km: number;
+    includesTolls: boolean | null;
+    faresChecked: boolean;
+    lowestFare: ComparedRide | null;
+  }[];
+  fastest: { routeNumbers: number[]; minutes: number };
+  shortest: { routeNumbers: number[]; km: number };
+  budget: ComparedRide | null;
+  closeBudgetOptions: ComparedRide[];
+  comfort: ComparedRide | null;
+  comfortTied: boolean;
+  fastestRide: ComparedRide | null;
+};
+
 export type RideSummary = {
   provider: string;
   vehicleType: string;
@@ -103,11 +137,26 @@ export type TripCard = {
   rides: RideSummary[];
   unavailable: { displayName: string; reason: string }[];
   notes: string[];
+  comparison?: TripComparison;
+  faresUnavailable?: boolean;
   /** Places picked automatically, with the other matches the user can switch to. */
   guessedPlaces: { query: string; chosen: ResolvedPlace; alternatives: ResolvedPlace[] }[];
 };
 
-export type AssistantCard = PlaceChoiceCard | TripCard;
+/** Displayed directly in the user's chat. The values are not model input. */
+export type AccountDetailsCard = {
+  kind: "account-details";
+  title: string;
+  fields: { label: string; value: string }[];
+};
+
+export type QuestionCard = {
+  kind: "question";
+  question: string;
+  options: string[];
+};
+
+export type AssistantCard = PlaceChoiceCard | TripCard | AccountDetailsCard | QuestionCard;
 
 export type AssistantEvent =
   | { type: "conversation"; id: string; title: string }

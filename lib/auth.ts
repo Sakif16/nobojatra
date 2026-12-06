@@ -1,5 +1,5 @@
 import { isEmailConfigured, isEmailVerificationRequired, sendPasswordResetEmail, sendVerificationEmail } from "@/lib/email";
-import { betterAuth } from "better-auth";
+import { betterAuth, type BetterAuthOptions, type DBAdapter } from "better-auth";
 import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { MongoClient } from "mongodb";
 import { mongodbAdapter } from "better-auth/adapters/mongodb";
@@ -22,13 +22,40 @@ export const authMongoClient = new MongoClient(uri);
 // driver falls back to `test`, which would hide every existing account.
 export const authDb = authMongoClient.db(MONGODB_DB);
 
+const createMongoAdapter = mongodbAdapter(authDb, { client: authMongoClient });
+
+async function withMongoConnection<Result>(operation: () => Promise<Result>): Promise<Result> {
+  // A failed initial auto-connect can leave the driver with a closed
+  // topology. Explicit connect retries initialization on the next request.
+  await authMongoClient.connect();
+  return operation();
+}
+
+function createAuthDatabase(options: BetterAuthOptions): DBAdapter {
+  const adapter = createMongoAdapter(options);
+  return {
+    ...adapter,
+    create: (data) => withMongoConnection(() => adapter.create(data)),
+    findOne: (data) => withMongoConnection(() => adapter.findOne(data)),
+    findMany: (data) => withMongoConnection(() => adapter.findMany(data)),
+    count: (data) => withMongoConnection(() => adapter.count(data)),
+    update: (data) => withMongoConnection(() => adapter.update(data)),
+    updateMany: (data) => withMongoConnection(() => adapter.updateMany(data)),
+    delete: (data) => withMongoConnection(() => adapter.delete(data)),
+    deleteMany: (data) => withMongoConnection(() => adapter.deleteMany(data)),
+    consumeOne: (data) => withMongoConnection(() => adapter.consumeOne(data)),
+    incrementOne: (data) => withMongoConnection(() => adapter.incrementOne(data)),
+    transaction: (callback) => withMongoConnection(() => adapter.transaction(callback)),
+  };
+}
+
 const googleConfigured = isConfigured(process.env.GOOGLE_CLIENT_ID) && isConfigured(process.env.GOOGLE_CLIENT_SECRET);
 
 const checkAuthAttempt = createAuthAttemptLimiter(process.env.BETTER_AUTH_SECRET ?? "");
 
 export const auth = betterAuth({
   ...getAuthSecurityOptions(process.env),
-  database: mongodbAdapter(authDb, { client: authMongoClient }),
+  database: createAuthDatabase,
   emailAndPassword: {
     enabled: true,
     // Users cannot sign in until their email is verified. Off until Mailjet is

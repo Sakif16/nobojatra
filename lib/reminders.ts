@@ -329,7 +329,11 @@ export async function deleteReminder(userId: string, reminderId: string) {
  * removed, and paused ones whose trip has left are finished, so they expire.
  * Both are safe to repeat.
  */
-export async function listReminders(userId: string, now: Date = new Date()): Promise<ReminderView[]> {
+export async function listReminders(
+  userId: string,
+  now: Date = new Date(),
+  { cleanup = true }: { cleanup?: boolean } = {},
+): Promise<ReminderView[]> {
   await dbConnect();
 
   const records = (await TripReminder.find({ userId })
@@ -350,20 +354,22 @@ export async function listReminders(userId: string, now: Date = new Date()): Pro
   const hasTrip = ({ kind, targetId }: StoredReminder) =>
     (kind === "saved" ? saved : scheduled).has(String(targetId));
 
-  const orphans = records.filter((record) => !hasTrip(record)).map(({ _id }) => _id);
-  const left = records
-    .filter((record) => {
-      const departureAt = record.kind === "scheduled" ? scheduled.get(String(record.targetId)) : null;
-      return !record.enabled && !record.completedAt && departureAt && new Date(departureAt) <= now;
-    })
-    .map(({ _id }) => _id);
+  if (cleanup) {
+    const orphans = records.filter((record) => !hasTrip(record)).map(({ _id }) => _id);
+    const left = records
+      .filter((record) => {
+        const departureAt = record.kind === "scheduled" ? scheduled.get(String(record.targetId)) : null;
+        return !record.enabled && !record.completedAt && departureAt && new Date(departureAt) <= now;
+      })
+      .map(({ _id }) => _id);
 
-  if (orphans.length > 0) await TripReminder.deleteMany({ _id: { $in: orphans }, userId });
-  if (left.length > 0) {
-    await TripReminder.updateMany(
-      { _id: { $in: left }, userId, enabled: false, completedAt: null },
-      { $set: { completedAt: now } },
-    );
+    if (orphans.length > 0) await TripReminder.deleteMany({ _id: { $in: orphans }, userId });
+    if (left.length > 0) {
+      await TripReminder.updateMany(
+        { _id: { $in: left }, userId, enabled: false, completedAt: null },
+        { $set: { completedAt: now } },
+      );
+    }
   }
 
   return records.filter(hasTrip).map(serializeReminder);
