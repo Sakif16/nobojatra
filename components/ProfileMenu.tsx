@@ -23,7 +23,7 @@ export default function ProfileMenu({ userName }: { userName: string }) {
     <Popover.Root open={open} onOpenChange={setOpen}>
       {/* max-w + truncate: a long display name would otherwise push the bell
           and the wordmark apart until the navbar overflowed a phone. */}
-      <Popover.Trigger aria-label={`Account menu for ${userName}`} className="inline-flex size-10 items-center justify-center rounded-full border border-border bg-background text-foreground transition hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none">
+      <Popover.Trigger aria-label={`Account menu for ${userName}`} className="inline-flex size-11 shrink-0 items-center justify-center rounded-full border border-border bg-background text-foreground transition hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none lg:size-10">
         <UserRound className="size-4" aria-hidden />
       </Popover.Trigger>
 

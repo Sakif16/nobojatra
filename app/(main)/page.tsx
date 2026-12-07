@@ -21,7 +21,7 @@ type SavedPlaceDoc = {
 export default async function Home({
   searchParams,
 }: {
-  searchParams: Promise<{ savedTrip?: string; tripHistoryId?: string; routeId?: string; departureMode?: string | string[] }>;
+  searchParams: Promise<{ savedTrip?: string; tripHistoryId?: string; routeId?: string; departureMode?: string | string[]; showFares?: string | string[] }>;
 }) {
   const session = await getRequestSession();
 
@@ -94,6 +94,7 @@ export default async function Home({
       frequentTrips={frequentTrips}
       tripToPlan={tripToPlan}
       restoredTrip={restoredTrip?.country === country ? restoredTrip : null}
+      showFarePreview={params.showFares === "1"}
       restoreError={Boolean(tripHistoryId || routeId) && tripFromLink?.country !== country}
     />
   );

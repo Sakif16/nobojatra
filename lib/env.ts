@@ -86,7 +86,11 @@ export const OPTIONAL_VARIABLES: OptionalVariable[] = [
   },
   {
     name: "OLLAMA_API_KEY",
-    effect: "the trip assistant (chat button) is hidden; the planner works as before",
+    effect: "Ollama chat is unavailable; chat can still use Groq when configured",
+  },
+  {
+    name: "GROQ_API_KEY",
+    effect: "voice input and the Groq chat fallback are unavailable",
   },
 ];
 
@@ -201,6 +205,7 @@ export type ServerFeatures = {
   googleSignIn: boolean;
   /** The AI trip assistant, behind the chat button. */
   assistant: boolean;
+  assistantVoice: boolean;
 };
 
 export const ALL_FEATURES_ON: ServerFeatures = {
@@ -209,6 +214,7 @@ export const ALL_FEATURES_ON: ServerFeatures = {
   passwordResetEmail: true,
   googleSignIn: true,
   assistant: true,
+  assistantVoice: true,
 };
 
 export function getServerFeatures(env: Env): ServerFeatures {
@@ -220,7 +226,8 @@ export function getServerFeatures(env: Env): ServerFeatures {
       isConfigured(env.MAILJET_SECRET_KEY) &&
       isConfigured(env.MAIL_FROM),
     googleSignIn: isConfigured(env.GOOGLE_CLIENT_ID) && isConfigured(env.GOOGLE_CLIENT_SECRET),
-    assistant: isConfigured(env.OLLAMA_API_KEY),
+    assistant: isConfigured(env.OLLAMA_API_KEY) || isConfigured(env.GROQ_API_KEY),
+    assistantVoice: isConfigured(env.GROQ_API_KEY),
   };
 }
 

@@ -17,7 +17,7 @@ const READING = {
   precipitationMmPerHour: 0, visibilityMeters: 10_000,
 };
 
-function context(information = {}, searchPlaces = async () => ({ ok: true, results: [] })) {
+function context(information = {}, searchPlaces = async () => ({ ok: true, results: [] }), replyLanguage) {
   const events = [];
   return {
     events,
@@ -27,6 +27,7 @@ function context(information = {}, searchPlaces = async () => ({ ok: true, resul
       defaultPassengers: 2,
       priority: "time",
       savedPlaces: [HOME],
+      replyLanguage,
       state: { resolvedPlaces: {}, currentTrip: null },
       emit: (event) => events.push(event),
       deps: {
@@ -57,19 +58,82 @@ test("profile identity and saved addresses are shown to the user without enterin
   assert.equal(prefs.travelPriority, "time");
 });
 
+test("account prompts distinguish saved itineraries, past plans, route searches, reminders and notifications", async () => {
+  const date = "2026-11-16T00:10:00Z";
+  const planned = {
+    originLabel: HOME.place.label, destinationLabel: "Gulshan", country: "BD", timeZone: "Asia/Dhaka",
+    tripDate: date, vehicleDisplayName: "UberX", fareLow: 180, fareHigh: 220,
+  };
+  const readHistory = [];
+  const { run, events } = context({
+    savedTrips: async () => [
+      { name: "Daily commute", origin: HOME.place, destination: { label: "Gulshan" }, passengerCount: 2, stops: [] },
+      { name: "Airport pickup", origin: HOME.place, destination: { label: "Airport" }, passengerCount: 1, stops: [] },
+    ],
+    history: async (range) => {
+      readHistory.push(range);
+      return { summary: { count: 1 }, trips: [planned], truncated: false };
+    },
+    recentSearches: async () => ({
+      lastSevenDays: [{ ...planned, createdAt: date, distanceKm: 7, durationMin: 20 }],
+      lastSevenDaysTruncated: false,
+    }),
+    reminders: async () => [
+      { kind: "trip", enabled: true, leadMinutes: 15, nextDepartureAt: date, weekly: false, weatherNote: true },
+      { kind: "trip", enabled: true, leadMinutes: 30, completedAt: date },
+    ],
+    notifications: async () => ({
+      alerts: [{ title: "Departure soon", message: "Your scheduled trip is coming up.", weatherNote: "Rain expected." }],
+      unreadCount: 1, hasMore: false,
+    }),
+  });
+
+  const saved = await run("get_account", { section: "saved_trips", label: "commute" });
+  assert.equal(saved.count, 1);
+  assert.equal(saved.trips[0].name, "Daily commute");
+  assert.equal(saved.trips[0].origin, "Home");
+  assert.equal((await run("get_account", { section: "trip_history", from: "2026-11-20", to: "2026-11-16" })).status, "error");
+  assert.deepEqual(readHistory, []);
+  const history = await run("get_account", { section: "trip_history", from: "2026-11-01", to: "2026-11-16" });
+  assert.deepEqual(readHistory, [{ from: "2026-11-01", to: "2026-11-16" }]);
+  assert.equal(history.trips[0].vehicle, "UberX");
+  assert.match(history.trips[0].fare, /180.*220/);
+  const searches = await run("get_account", { section: "recent_searches" });
+  assert.equal(searches.searches[0].estimatedMinutes, 20);
+  assert.equal("fare" in searches.searches[0], false);
+  const reminders = await run("get_account", { section: "reminders" });
+  assert.equal(reminders.count, 1);
+  assert.equal(reminders.reminders[0].minutesBeforeDeparture, 15);
+  const notifications = await run("get_account", { section: "notifications" });
+  assert.equal(notifications.unreadCount, 1);
+  assert.equal(events.at(-1).card.fields[0].value, "Your scheduled trip is coming up. Rain expected.");
+  assert.doesNotMatch(JSON.stringify({ saved, history, searches, notifications }), /221B Private Street|Rain expected/);
+});
+
 test("weather can resolve a saved place or a location in another country", async () => {
   const calls = [];
-  const { run } = context(
+  const { run, events } = context(
     { currentWeather: async (point) => { calls.push(point.label); return READING; } },
     async (query, country) => {
       calls.push([query, country]);
       return { ok: true, results: country === "UK" ? [LONDON] : [] };
     },
+    "bn",
   );
 
   const home = await run("get_weather", { place: "home" });
   assert.equal(home.location, "Home");
   assert.equal(home.reading.humidityPercent, 76);
+  assert.equal(home.shownInCard, true);
+  assert.deepEqual(events.find(({ type }) => type === "card").card, {
+    kind: "weather", location: "Home", timeZone: "Asia/Dhaka", language: "bn",
+    map: { country: "BD", lat: HOME.place.lat, lng: HOME.place.lng },
+    reading: {
+      kind: "current", at: READING.observedAt, conditions: "broken clouds", temperatureCelsius: 14,
+      feelsLikeCelsius: 13, humidityPercent: 76, windKmh: 6, precipitationChancePercent: null,
+      precipitationMmPerHour: 0, visibilityMeters: 10_000,
+    },
+  });
   assert.doesNotMatch(JSON.stringify(home), /221B/);
   assert.match((await run("get_weather", { place: "work" })).message, /no saved "work"/i);
   const london = await run("get_weather", { place: "London", country: "UK" });
@@ -96,10 +160,11 @@ test("ambiguous weather locations are offered as choices before reading weather"
 test("relative forecasts use the target's local day and timed forecasts preserve the requested time", async () => {
   const calls = [];
   const forecast = { ...READING, kind: "forecast", forecastFor: "2026-11-16T17:00:00Z", precipitationChancePercent: 65 };
-  const { run } = context({
+  const laterForecast = { ...forecast, forecastFor: "2026-11-16T20:00:00Z", precipitationChancePercent: 30 };
+  const { run, events } = context({
     periodForecast: async (_, start, end) => {
       calls.push([start.toISOString(), end.toISOString()]);
-      return [forecast];
+      return [forecast, laterForecast];
     },
     timedForecast: async (_, at) => { calls.push(at.toISOString()); return forecast; },
   }, async (_, country) => ({ ok: true, results: country === "US" ? [LA] : [] }));
@@ -108,11 +173,21 @@ test("relative forecasts use the target's local day and timed forecasts preserve
   assert.equal(day.localDate, "2026-11-16");
   assert.equal(day.timeZone, "America/Los_Angeles");
   assert.equal(day.readings[0].precipitationChancePercent, 65);
+  const dayCard = events.find(({ type }) => type === "card").card;
+  assert.equal(dayCard.reading.at, forecast.forecastFor);
+  assert.equal(dayCard.followingReadings[0].at, laterForecast.forecastFor);
+  assert.deepEqual(dayCard.map, { country: "US", lat: LA.lat, lng: LA.lng });
   assert.deepEqual(calls[0], ["2026-11-16T08:00:00.000Z", "2026-11-17T08:00:00.000Z"]);
 
   const timed = await run("get_weather", { place: "Los Angeles", country: "US", when: "tomorrowT09:00" });
   assert.equal(calls[1], "2026-11-16T17:00:00.000Z");
   assert.match(timed.reading.time, /9:00/);
+  const card = events.findLast(({ type }) => type === "card").card;
+  assert.equal(card.language, "en");
+  assert.equal(card.timeZone, "America/Los_Angeles");
+  assert.equal(card.reading.kind, "forecast");
+  assert.equal(card.reading.at, forecast.forecastFor);
+  assert.equal(card.reading.precipitationChancePercent, 65);
   assert.match((await run("get_weather", { place: "Los Angeles", country: "US", when: "2026-11-30" })).message, /five days/);
   assert.equal(calls.length, 2);
 });
@@ -183,6 +258,21 @@ test("traffic reports nearby segments and scheduled route estimates without impl
   const trip = await run("get_traffic", { origin: "London", destination: "Greenwich", country: "UK", leave_at: "tomorrowT09:00" });
   assert.equal(trip.traffic.mode, "departure_estimate");
   assert.deepEqual(calls, [["UK", LONDON.label], ["UK", { mode: "scheduled", scheduledAt: "2026-11-17T09:00:00.000Z" }]]);
+});
+
+test("unavailable traffic and weather use a readable error without an invented map result", async () => {
+  const lookupUnavailable = async () => { throw new Error("fixture unavailable"); };
+  const { run, events } = context(
+    { currentWeather: lookupUnavailable, routeTraffic: lookupUnavailable },
+    async (query) => ({ ok: true, results: [query === "London" ? LONDON : { ...LONDON, label: "Greenwich", lng: 0.0 }] }),
+  );
+  const traffic = await run("get_traffic", { origin: "London", destination: "Greenwich", country: "UK", presentation: "overview" });
+  const weather = await run("get_weather", { place: "London", country: "UK", presentation: "overview" });
+  assert.equal(traffic.status, "error");
+  assert.match(traffic.message, /traffic data is unavailable/i);
+  assert.equal(weather.status, "error");
+  assert.match(weather.message, /weather/i);
+  assert.equal(events.some(({ type }) => type === "card"), false);
 });
 
 test("account readers and a selected trip lookup use only the authenticated owner's id", async () => {

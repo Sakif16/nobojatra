@@ -42,7 +42,7 @@ test("numbered stops use the shared place card with their own location and acces
 test("the map can be brought back to the route, and refits when a stop changes", () => {
   assert.match(map, /Fit route/);
   assert.match(map, /setFitRequest\(\(request\) => request \+ 1\)/);
-  assert.match(map, /\[origin\.lat, origin\.lng, destination\.lat, destination\.lng, stops, routes, fitRequest\]/);
+  assert.match(map, /\[origin\.lat, origin\.lng, destination\.lat, destination\.lng, stops, routes, fitRequest, trafficPreview\]/);
 });
 
 test("only the providers whose tiles are on screen are credited", () => {

@@ -76,19 +76,21 @@ export function chatTitle(message: string) {
 }
 
 /**
- * What the model sees of a chat: its last text messages. A turn that failed or
- * was stopped is left out whole — the error and the message that started it —
- * otherwise the model picks the abandoned request up again on the next turn.
+ * The model sees the last text messages and weather overviews. Failed and
+ * stopped turns are excluded so it does not pick up an abandoned request.
  */
 export function chatHistory(messages: StoredMessage[], limit: number = ASSISTANT_LIMITS.messages): AssistantMessage[] {
   return messages
-    .filter((message, index) => {
-      if (message.error || !message.text.trim()) return false;
+    .flatMap((message, index): AssistantMessage[] => {
       const answer = messages[index + 1];
-      return !(message.role === "user" && answer?.role === "assistant" && answer.error);
+      if (message.error || (message.role === "user" && answer?.role === "assistant" && answer.error)) return [];
+      if (message.text.trim()) return [{ role: message.role, content: message.text }];
+      const card = message.cards.find((entry) => entry.kind === "weather");
+      if (!card) return [];
+      const { location, timeZone, reading } = card;
+      return [{ role: "assistant", content: `Weather shown earlier: ${JSON.stringify({ location, timeZone, ...reading })}` }];
     })
-    .slice(-limit)
-    .map((message) => ({ role: message.role, content: message.text }));
+    .slice(-limit);
 }
 
 /** A trip from one of this chat's own cards, never from the browser. */

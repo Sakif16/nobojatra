@@ -105,11 +105,16 @@ export const TRAFFIC_LEVEL_LABELS: Record<TrafficLevel, string> = {
 
 /**
  * The most points a route is thinned to before traffic is requested for it.
- * Each consecutive pair is one provider call, so this is also the ceiling the
- * traffic endpoint enforces on what it is sent.
+ * Each consecutive pair corresponds to one congestion segment.
  */
 export const MAX_TRAFFIC_SAMPLES = 10;
 export const TRAFFIC_TTL_MS = 2 * 60_000;
+
+/** Keep full paths for local routes and bound longer paths stored with chat. */
+export function limitRoutePoints(coords: RouteResult["coords"], limit: number): RouteResult["coords"] {
+  if (coords.length <= limit) return coords;
+  return Array.from({ length: limit }, (_, index) => coords[Math.round(index * (coords.length - 1) / (limit - 1))]);
+}
 
 /**
  * Picks the same evenly-spaced coordinate indices used to sample a route

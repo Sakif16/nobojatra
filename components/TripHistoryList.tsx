@@ -241,7 +241,7 @@ export default function TripHistoryList({ activityData }: Props) {
             arrow-key movement and linked panels that were never there. */}
         <div role="group" aria-label="Show" className="mb-6 flex flex-wrap gap-2">
           {VIEWS.map((option) => (
-            <Chip key={option.value} selected={view === option.value} buttonProps={{ onClick: () => showView({ view: option.value, month: null }) }}>
+            <Chip key={option.value} selected={view === option.value} className="min-h-11" buttonProps={{ onClick: () => showView({ view: option.value, month: null }) }}>
               {option.label}
             </Chip>
           ))}

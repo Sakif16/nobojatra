@@ -72,12 +72,13 @@ Weather and traffic degradation and Pathao rate-card fallbacks log through the s
 
 ## Trip assistant (chat button)
 
-The chat button appears only when `OLLAMA_API_KEY` is set; removing the key hides it and `/api/assistant` answers 503. The planner never depends on it.
+The chat button appears when either `OLLAMA_API_KEY` or `GROQ_API_KEY` is set. Ollama handles chat first. A confirmed credit exhaustion switches the turn to Groq and skips Ollama for one minute before trying it again. With only the Groq key, chat goes directly to Groq.
 
 - **Cost.** Ollama Cloud bills per token (glm-5.3-flash: about $0.15 per million input and $0.50 per million output). Measured on 2026-11-16: 78 messages, 131 model calls, about $0.022 in total, or $0.0003 per message.
 - **Caps.** At most 400 model calls a day for the whole app (`DEMO_BUDGET_OLLAMA`, counted in the database like the other provider budgets), 6 messages a minute and 40 a day per account (per process), at most 4 model calls per message, and 600 output tokens per call. At the measured rate, using the whole daily cap costs well under $0.10 a day.
-- **Usage log.** Each message logs one `assistant_usage` line with model calls, token counts and the estimated cost. Messages and places are never logged.
-- **What leaves the server.** The user's messages, the place names and numbers from the app's own results, and saved-place labels go to Ollama Cloud. Names, emails, account ids and saved-place addresses do not. The panel says messages are processed by Ollama Cloud.
+- **Groq caps.** `DEMO_BUDGET_GROQ_CHAT` defaults to 100 calls per UTC day. A rate-limited chat call can retry once when Groq's `Retry-After` is at most ten seconds. Voice has a separate `DEMO_BUDGET_GROQ` cap of 200 calls.
+- **Usage log.** Each message logs one `assistant_usage` line with model calls, token counts and the final provider. The cost estimate applies to turns handled entirely by Ollama. Messages and places are never logged.
+- **What leaves the server.** The user's messages, place names and numbers from app results, and saved-place labels go to the chat provider. The chat panel discloses Ollama Cloud and Groq when both can process chat.
 - **Saved chats.** Chats are stored in the `assistantconversations` collection against the account and the country they were started in, so they survive a reload and follow the account to other devices. History is always on. A chat is deleted 30 days after its last message (TTL index on `updatedAt`), a user keeps at most 20 chats (the oldest goes first) and a chat holds at most 50 messages. Only text and the cards shown are stored; failed and stopped turns are kept for display but never sent to the model. Chats are removed with the account and included in demo backups. The panel says chats are saved for 30 days.
 - **Streaming and Stop.** Replies are streamed word by word. Stop (or closing the tab) cancels the model call and the app's internal route and fare calls; the stopped turn is stored as "Stopped." A turn has a 45-second overall deadline.
 - **Writes.** The model has no write tools. Planning a trip records it in trip history exactly as a planner search does (a future departure appears under Scheduled trips); saving a vehicle or a saved trip happens only on the card's buttons.

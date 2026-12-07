@@ -60,7 +60,7 @@ test("every response carries the basic security headers", async () => {
   const camsOrigin = load("lib/live-cams.ts").LIVE_CAMS_ORIGIN;
   assert.equal(
     headers["Permissions-Policy"],
-    `geolocation=(self), camera=(self "${camsOrigin}"), microphone=()`,
+    `geolocation=(self), camera=(self "${camsOrigin}"), microphone=(self)`,
   );
 });
 

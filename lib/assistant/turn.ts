@@ -1,11 +1,12 @@
 import type { CountryCode } from "@/lib/country-config";
-import { AssistantStopped, type ChatResult, type OllamaMessage, type OllamaTool } from "@/lib/assistant/ollama";
+import { AssistantStopped, type ChatInput, type ChatResult, type OllamaMessage } from "@/lib/assistant/ollama";
 import { buildSystemPrompt } from "@/lib/assistant/prompt";
 import type { SavedPlace } from "@/lib/assistant/places";
-import { runTool, TOOL_DEFINITIONS, type ToolDeps } from "@/lib/assistant/tools";
+import { runTool, runTripAction, TOOL_DEFINITIONS, type ToolContext, type ToolDeps } from "@/lib/assistant/tools";
 import { suggestNextSteps } from "@/lib/assistant/followups";
 import { ASK_QUESTION_TOOL } from "@/lib/assistant/questions";
-import type { AssistantCard, AssistantContext, AssistantEvent, AssistantMessage, Suggestion, TripCard } from "@/lib/assistant/types";
+import { resumeRouteTraffic } from "@/lib/assistant/information-tools";
+import type { AssistantCard, AssistantContext, AssistantEvent, AssistantMessage, ResolvedPlace, Suggestion, TrafficRouteQuery, TripCard } from "@/lib/assistant/types";
 
 /**
  * One user message, answered.
@@ -70,6 +71,7 @@ export async function runAssistantTurn({
   deps,
   chat,
   emit,
+  trafficChoice,
   now = new Date(),
   clock = Date.now,
   signal,
@@ -78,8 +80,9 @@ export async function runAssistantTurn({
   context: AssistantContext;
   profile: TurnProfile;
   deps: ToolDeps;
-  chat: (input: { messages: OllamaMessage[]; tools: OllamaTool[]; onDelta?: (text: string) => void; signal?: AbortSignal }) => Promise<ChatResult>;
+  chat: (input: ChatInput) => Promise<ChatResult>;
   emit: (event: AssistantEvent) => void;
+  trafficChoice?: { query: TrafficRouteQuery; role: "origin" | "destination"; place: ResolvedPlace };
   now?: Date;
   clock?: () => number;
   /** The user's Stop. */
@@ -91,6 +94,8 @@ export async function runAssistantTurn({
     currentTrip: context.currentTrip ?? null,
   };
   const cards: AssistantCard[] = [];
+  const latest = history.at(-1);
+  const userMessage = latest?.role === "user" ? latest.content : "";
   let lastTrip: TripCard | null = null;
   let choiceAsked = false;
   const track = (event: AssistantEvent) => {
@@ -101,7 +106,7 @@ export async function runAssistantTurn({
     }
     emit(event);
   };
-  const toolContext = {
+  const toolContext: ToolContext = {
     deps,
     country: profile.country,
     defaultPassengers: profile.defaultPassengers,
@@ -110,6 +115,7 @@ export async function runAssistantTurn({
     now,
     state,
     emit: track,
+    replyLanguage: /\p{Script=Bengali}/u.test(userMessage) ? "bn" : "en",
     signal,
   };
 
@@ -128,9 +134,12 @@ export async function runAssistantTurn({
     ...history.map((message) => ({ role: message.role, content: message.content })),
   ];
   const usage: TurnUsage = { calls: 0, input: 0, output: 0 };
-  let reply: string | null = null;
-
-  emit({ type: "status", text: "Thinking…" });
+  if (signal?.aborted) throw new AssistantStopped();
+  let reply = trafficChoice
+    ? await resumeRouteTraffic(trafficChoice.query, trafficChoice, toolContext)
+    : (await runTripAction(userMessage, toolContext))?.stop?.reply ?? null;
+  if (signal?.aborted) throw new AssistantStopped();
+  if (!reply) emit({ type: "status", text: "Thinking…" });
 
   while (usage.calls < MAX_MODEL_CALLS && reply === null) {
     if (signal?.aborted) throw new AssistantStopped();
@@ -156,7 +165,7 @@ export async function runAssistantTurn({
 
     if (result.toolCalls.length === 0) {
       const comparisonShown = cards.some((card) => card.kind === "trip" && card.comparison);
-      reply = cleanReply(result.content, lastTrip && !comparisonShown ? MAX_REPLY_SENTENCES : 6);
+      reply = cleanReply(result.content, lastTrip && !comparisonShown ? MAX_REPLY_SENTENCES : 6) || null;
       break;
     }
 
@@ -166,7 +175,7 @@ export async function runAssistantTurn({
     messages.push({
       role: "assistant",
       content: result.content,
-      tool_calls: calls.map((call) => ({ function: { name: call.name, arguments: call.arguments ?? {} } })),
+      tool_calls: calls.map((call) => ({ id: call.id, function: { name: call.name, arguments: call.arguments ?? {} } })),
     });
 
     for (const call of calls) {
@@ -185,10 +194,16 @@ export async function runAssistantTurn({
         reply = outcome.stop.reply;
         break;
       }
+      // A standalone overview can answer directly from the tool. Multi-tool
+      // turns still get a model reply so every requested part is addressed.
+      if (outcome.standaloneReply !== undefined && usage.calls === 1 && result.toolCalls.length === 1) {
+        reply = outcome.standaloneReply;
+        break;
+      }
     }
   }
 
-  const finalReply = reply || (cards.length > 0
+  const finalReply = reply ?? (cards.length > 0
     ? "Here is what I found."
     : "I couldn’t complete that lookup. Try asking about one account detail, trip or location at a time.");
   // The cleaned reply replaces whatever was streamed.

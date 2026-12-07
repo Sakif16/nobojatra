@@ -14,6 +14,7 @@ type Props = {
   frequentTrips: FrequentTripCard[];
   tripToPlan?: RouteFormValues | null;
   restoredTrip?: RestoredPlannerTrip | null;
+  showFarePreview?: boolean;
   restoreError?: boolean;
   plannerHeader: React.ReactNode;
 };
@@ -30,6 +31,7 @@ export default function HomeContent({
   frequentTrips,
   tripToPlan,
   restoredTrip,
+  showFarePreview,
   restoreError,
   plannerHeader,
 }: Props) {
@@ -43,6 +45,7 @@ export default function HomeContent({
         frequentTrips={frequentTrips}
         initialTrip={tripToPlan}
         initialResults={restoredTrip}
+        showFarePreview={showFarePreview}
         restoreError={restoreError}
       />
   );

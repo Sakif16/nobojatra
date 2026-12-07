@@ -7,7 +7,7 @@ import { getRequestSession } from "@/lib/request-context";
 import { Route } from "lucide-react";
 
 function Wordmark() {
-  return <Link href="/" aria-label="NoboJatra home" className="inline-flex shrink-0 items-center gap-2 font-semibold text-foreground"><span className="flex size-9 items-center justify-center rounded-xl bg-primary/15 text-primary"><Route className="size-5" aria-hidden /></span><span className="hidden sm:inline">NoboJatra</span></Link>;
+  return <Link href="/" aria-label="NoboJatra home" className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-2 rounded-xl font-semibold text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"><span className="flex size-9 items-center justify-center rounded-xl bg-primary/15 text-primary"><Route className="size-5" aria-hidden /></span><span className="hidden sm:inline">NoboJatra</span></Link>;
 }
 
 /*

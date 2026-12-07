@@ -1,6 +1,7 @@
 import Footer from "@/components/Footer";
 import Navbar from "@/components/navbar";
 import AssistantLauncher from "@/components/assistant/AssistantLauncher";
+import { AssistantPlannerProvider } from "@/components/map/AssistantPlannerProvider";
 import { CountryProvider } from "@/components/country/CountryProvider";
 import { FeatureProvider } from "@/components/features/FeatureProvider";
 import { DEFAULT_COUNTRY } from "@/lib/country-config";
@@ -29,12 +30,13 @@ export default async function MainLayout({
       {/* Which optional features have keys on this server, so a screen can say
           one is not set up instead of offering a control that cannot work. */}
       <FeatureProvider features={getServerFeatures(process.env)}>
-        <Navbar />
-        {children}
-        <Footer />
-        {/* The trip assistant's chat button, on every signed-in page. It
-            renders nothing when OLLAMA_API_KEY is not set. */}
-        {session && <AssistantLauncher />}
+        <AssistantPlannerProvider scope={`${session?.user.id ?? "guest"}:${country}`}>
+          <Navbar />
+          {children}
+          <Footer />
+          {/* The trip assistant shows on signed-in pages when a chat provider is configured. */}
+          {session && <AssistantLauncher />}
+        </AssistantPlannerProvider>
       </FeatureProvider>
     </CountryProvider>
   );

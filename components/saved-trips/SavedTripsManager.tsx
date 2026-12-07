@@ -126,7 +126,7 @@ export default function SavedTripsManager({
             type="button"
             onClick={() => { setEditingTrip(null); openForm(); }}
             disabled={listFull}
-            className={buttonVariants({ size: "md" })}
+            className={buttonVariants({ size: "md", className: "min-h-11" })}
           >
             <Plus className="size-4" aria-hidden />
             New saved trip

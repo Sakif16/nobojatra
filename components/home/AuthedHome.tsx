@@ -17,6 +17,7 @@ type Props = {
   /** A saved trip to open the planner with, from "Plan this trip". */
   tripToPlan?: RouteFormValues | null;
   restoredTrip?: RestoredPlannerTrip | null;
+  showFarePreview?: boolean;
   restoreError?: boolean;
 };
 
@@ -29,6 +30,7 @@ export default function AuthedHome({
   frequentTrips,
   tripToPlan,
   restoredTrip,
+  showFarePreview,
   restoreError,
 }: Props) {
   const upcomingLabel =
@@ -45,6 +47,7 @@ export default function AuthedHome({
         frequentTrips={frequentTrips}
         tripToPlan={tripToPlan}
         restoredTrip={restoredTrip}
+        showFarePreview={showFarePreview}
         restoreError={restoreError}
         plannerHeader={
           <div className="space-y-3">

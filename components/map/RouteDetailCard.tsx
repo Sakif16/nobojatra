@@ -7,6 +7,7 @@ import { buttonVariants } from "@/components/ui/button";
 import Chip from "@/components/ui/chip";
 import Panel from "@/components/ui/panel";
 import Pill from "@/components/ui/pill";
+import { cn } from "@/lib/utils";
 
 type Props = {
   route: RouteResult;
@@ -18,13 +19,15 @@ type Props = {
   trafficError?: string | null;
   /** Whether live traffic exists for this country on this server at all. */
   liveTrafficAvailable: boolean;
+  onRetryTraffic?: () => void;
   departure: string | null;
   accessNote?: string;
   canViewFares: boolean;
   onViewFares: () => void;
+  farePreview?: React.ReactNode;
 };
 
-export default function RouteDetailCard({ route, origin, destination, passengers, traffic, trafficLoading, trafficError, liveTrafficAvailable, departure, accessNote, canViewFares, onViewFares }: Props) {
+export default function RouteDetailCard({ route, origin, destination, passengers, traffic, trafficLoading, trafficError, liveTrafficAvailable, onRetryTraffic, departure, accessNote, canViewFares, onViewFares, farePreview }: Props) {
   // "Unavailable" is kept for a lookup that failed. Where there is no live
   // traffic to look up (Bangladesh, or no traffic key), it read as a failure.
   const trafficLabel = trafficLoading
@@ -48,9 +51,15 @@ export default function RouteDetailCard({ route, origin, destination, passengers
       <div className="mt-3 flex flex-wrap gap-1.5">
         {facts.map((fact) => <Chip label key={fact} className="min-h-0 border-border bg-background/50 px-2.5 py-1 font-normal">{fact}</Chip>)}
       </div>
+      {liveTrafficAvailable && trafficError && !trafficLoading && onRetryTraffic && (
+        <button type="button" onClick={onRetryTraffic} className={cn(buttonVariants({ variant: "link" }), "min-h-11 px-0")}>
+          Retry traffic
+        </button>
+      )}
       {departure && <p className="mt-3 text-xs text-muted-foreground">Departing {departure}</p>}
       {accessNote && <p className="mt-2 text-xs text-muted-foreground">{accessNote}</p>}
-      <button type="button" onClick={onViewFares} disabled={!canViewFares} className={buttonVariants({ size: "form", className: "mt-4 w-full" })}>
+      {farePreview}
+      <button type="button" onClick={onViewFares} disabled={!canViewFares} className={cn(buttonVariants({ size: "form" }), "mt-4 h-auto min-h-11 px-2 py-2 text-center whitespace-normal")}>
         View fare estimates <ArrowRight size={16} aria-hidden="true" />
       </button>
       {!canViewFares && <p className="mt-2 text-xs text-muted-foreground">Fare estimates require a saved trip.</p>}

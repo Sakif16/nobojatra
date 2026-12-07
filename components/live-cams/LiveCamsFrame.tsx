@@ -31,33 +31,11 @@ export default function LiveCamsFrame() {
   }, [loaded, reloadKey]);
 
   return (
-    <div className="relative min-h-[500px] w-full overflow-hidden rounded-3xl border border-border bg-card">
-      {!loaded && (
-        <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-card text-center">
-          {!failed && <RefreshCw className="size-5 motion-safe:animate-spin text-muted-foreground" />}
-          <p role="status" className="text-sm font-medium text-foreground">
-            {failed ? "The external camera page did not finish loading." : "Loading external camera page…"}
-          </p>
-          <p className="max-w-xs text-xs text-muted-foreground">
-            {failed ? "Try Reload or open the external site using the controls above." : "This third-party service can take up to a minute to wake up."}
-          </p>
-        </div>
-      )}
-
+    <div className="w-full overflow-hidden rounded-3xl border border-border bg-card">
       <p className="px-4 py-3 text-sm text-muted-foreground">
         External feeds provided by Traffic Punk. NoboJatra does not operate or verify the streams.
       </p>
-      <iframe
-        key={reloadKey}
-        src={LIVE_CAMS_URL}
-        onLoad={() => { setLoaded(true); setFailed(false); }}
-        onError={() => { setFailed(true); reportCameraFailure("camera_load_error"); }}
-        className="h-[500px] w-full"
-        title="Live traffic camera feeds"
-        allow="autoplay; encrypted-media"
-      />
-
-      <div className="absolute top-3 right-3 z-10 flex gap-2">
+      <div className="flex flex-wrap gap-2 px-4 pb-3">
         <button
           type="button"
           onClick={() => {
@@ -65,7 +43,7 @@ export default function LiveCamsFrame() {
             setFailed(false);
             setReloadKey((k) => k + 1);
           }}
-          className="flex items-center gap-1.5 rounded-full border border-border bg-card/90 px-3 py-1.5 text-xs font-medium text-foreground shadow-sm backdrop-blur transition-colors hover:bg-muted"
+          className="flex min-h-11 items-center gap-1.5 rounded-full border border-border px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
         >
           <RefreshCw className="size-3" />
           Reload
@@ -74,11 +52,33 @@ export default function LiveCamsFrame() {
           href={LIVE_CAMS_URL}
           target="_blank"
           rel="noopener noreferrer"
-          className="flex items-center gap-1.5 rounded-full border border-border bg-card/90 px-3 py-1.5 text-xs font-medium text-foreground shadow-sm backdrop-blur transition-colors hover:bg-muted"
+          className="flex min-h-11 items-center gap-1.5 rounded-full border border-border px-3 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
         >
           <ExternalLink className="size-3" />
           Open in new tab
         </a>
+      </div>
+      <div className="relative border-t border-border">
+        {!loaded && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-card px-4 text-center">
+            {!failed && <RefreshCw className="size-5 motion-safe:animate-spin text-muted-foreground" />}
+            <p role="status" className="text-sm font-medium text-foreground">
+              {failed ? "The external camera page did not finish loading." : "Loading external camera page…"}
+            </p>
+            <p className="max-w-xs text-xs text-muted-foreground">
+              {failed ? "Try Reload or open the external site using the controls above." : "This third-party service can take up to a minute to wake up."}
+            </p>
+          </div>
+        )}
+        <iframe
+          key={reloadKey}
+          src={LIVE_CAMS_URL}
+          onLoad={() => { setLoaded(true); setFailed(false); }}
+          onError={() => { setFailed(true); reportCameraFailure("camera_load_error"); }}
+          className="block h-[500px] w-full"
+          title="Live traffic camera feeds"
+          allow="autoplay; encrypted-media"
+        />
       </div>
     </div>
   );

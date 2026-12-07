@@ -1,13 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
-import { isConfigured } from "@/lib/env";
+import { getServerFeatures } from "@/lib/env";
 import { reportFailure, withRequestLogging } from "@/lib/error-reporting";
 import { createRateLimiter, getRateLimitHeaders } from "@/lib/rate-limit";
 import { readJsonObject } from "@/lib/request-body";
 import { resolveCountry, type CountryCode } from "@/lib/country-config";
 import dbConnect from "@/lib/mongodb";
 import UserProfile from "@/models/UserProfile";
-import { AssistantError, AssistantStopped, ollamaChat } from "@/lib/assistant/ollama";
+import { AssistantError, AssistantStopped } from "@/lib/assistant/ollama";
+import { createAssistantChat } from "@/lib/assistant/chat-provider";
 import { appendTurn, chatHistory, createChat, loadChat, tripFromCards, type LoadedChat } from "@/lib/assistant/conversations";
 import { normalizePlaceQuery } from "@/lib/assistant/places";
 import { createInformationSources, type InformationSources } from "@/lib/assistant/information-data";
@@ -19,6 +20,7 @@ import { ASSISTANT_LIMITS, type AssistantCard, type AssistantContext, type Assis
 import { GET as placeSearchHandler } from "@/app/api/trip-input/place-search/route";
 import { POST as routesHandler } from "@/app/api/trip-input/routes/route";
 import { POST as faresHandler } from "@/app/api/fares/route";
+import { POST as selectHandler } from "@/app/api/trip-input/select/route";
 
 /**
  * The trip assistant behind the chat button. See docs/AI_ASSISTANT_PLAN.md.
@@ -27,12 +29,12 @@ import { POST as faresHandler } from "@/app/api/fares/route";
  * (status, card, reply, context, error, done). The model only decides what to
  * do; places, routes and fares come from the app's own endpoints, called here
  * in-process with the user's own session so their checks, limits, cache and
- * trip-history records apply unchanged. Nothing is saved on the user's behalf
- * beyond what a planner search records; saving is left to the card buttons.
+ * trip-history records apply unchanged. An explicit save request uses the
+ * same plan selection endpoint as the card buttons.
  */
 
 // Process-local, like the other limiters: abuse dampening per account. The
-// daily ceiling for the whole app is the `ollama` provider budget.
+// daily ceilings for the whole app are the chat providers' budgets.
 const perMinute = createRateLimiter({ windowMs: 60_000, max: 6 });
 const perDay = createRateLimiter({ windowMs: 24 * 60 * 60_000, max: 40 });
 
@@ -93,13 +95,14 @@ function endpointDeps(req: NextRequest, country: CountryCode, signal: AbortSigna
     },
     planRoutes: (payload) => callEndpoint(routesHandler, at("/api/trip-input/routes"), cookie, payload, signal),
     getFares: (tripHistoryId, routeId) => callEndpoint(faresHandler, at("/api/fares"), cookie, { tripHistoryId, routeId }, signal),
+    savePlan: (payload) => callEndpoint(selectHandler, at("/api/trip-input/select"), cookie, payload, signal),
     information,
   };
 }
 
 async function handlePost(req: NextRequest) {
   const startedAt = new Date();
-  if (!isConfigured(process.env.OLLAMA_API_KEY)) {
+  if (!getServerFeatures(process.env).assistant) {
     return NextResponse.json({ success: false, message: "The trip assistant is not set up on this server." }, { status: 503 });
   }
 
@@ -149,7 +152,7 @@ async function handlePost(req: NextRequest) {
 
   // The chat: an existing one of this user's, in this country, with room, or
   // a new one. A pick or a Refresh is checked before anything is created.
-  if (request.pick && !isInsideServiceArea(request.pick.place, country)) {
+  if (request.pick && !request.conversationId && !isInsideServiceArea(request.pick.place, country)) {
     return NextResponse.json({ success: false, message: "That place is outside the area this app plans in." }, { status: 400 });
   }
   if (request.focusTrip && !request.conversationId) {
@@ -177,8 +180,23 @@ async function handlePost(req: NextRequest) {
     resolvedPlaces: { ...chat.context.resolvedPlaces },
     currentTrip: chat.context.currentTrip ?? null,
   };
+  let trafficChoice: Parameters<typeof runAssistantTurn>[0]["trafficChoice"];
   if (request.pick) {
-    context.resolvedPlaces![normalizePlaceQuery(request.pick.query)] = request.pick.place;
+    const { query, place } = request.pick;
+    const key = normalizePlaceQuery(query);
+    const lastAnswer = chat.messages.at(-1);
+    const card = lastAnswer?.role === "assistant" && !lastAnswer.error
+      ? lastAnswer.cards.find((item) => item.kind === "place-choice" && item.trafficRoute && normalizePlaceQuery(item.query) === key)
+      : undefined;
+    if (card?.kind === "place-choice" && card.trafficRoute && card.role !== "stop") {
+      const choice = card.options.find((option) => option.label === place.label && option.lat === place.lat && option.lng === place.lng);
+      if (!choice) return NextResponse.json({ success: false, message: "Choose one of the listed places for traffic." }, { status: 400 });
+      trafficChoice = { query: card.trafficRoute, role: card.role, place: choice };
+    }
+    if (!isInsideServiceArea(place, trafficChoice?.query.country ?? country)) {
+      return NextResponse.json({ success: false, message: "That place is outside the area this app plans in." }, { status: 400 });
+    }
+    if (!trafficChoice) context.resolvedPlaces![key] = place;
   }
   if (request.focusTrip) {
     const trip = tripFromCards(chat.messages, request.focusTrip.tripHistoryId, request.focusTrip.routeId);
@@ -207,6 +225,7 @@ async function handlePost(req: NextRequest) {
         emit(event);
       };
       let stored: { text: string; cards: AssistantCard[]; suggestions: Suggestion[]; error: boolean } | null = null;
+      const model = createAssistantChat({ onReset: () => emit({ type: "reset" }) });
 
       emit({ type: "conversation", id: chat.id, title: chat.title });
 
@@ -221,7 +240,8 @@ async function handlePost(req: NextRequest) {
             savedPlaces,
           },
           deps,
-          chat: (input) => ollamaChat(input),
+          trafficChoice,
+          chat: model.chat,
           emit: capture,
           now: startedAt,
           signal,
@@ -235,7 +255,10 @@ async function handlePost(req: NextRequest) {
           modelCalls: result.usage.calls,
           inputTokens: result.usage.input,
           outputTokens: result.usage.output,
-          estimatedUsd: Number(((result.usage.input * USD_PER_MILLION.input + result.usage.output * USD_PER_MILLION.output) / 1_000_000).toFixed(6)),
+          finalProvider: model.provider,
+          estimatedUsd: model.provider === "ollama"
+            ? Number(((result.usage.input * USD_PER_MILLION.input + result.usage.output * USD_PER_MILLION.output) / 1_000_000).toFixed(6))
+            : undefined,
         }));
       } catch (error) {
         if (deadline.aborted && !req.signal.aborted && !cancellation.signal.aborted) {
@@ -245,11 +268,11 @@ async function handlePost(req: NextRequest) {
         } else if (error instanceof AssistantStopped || req.signal.aborted || cancellation.signal.aborted) {
           stored = { text: "Stopped.", cards: shownCards, suggestions: [], error: true };
         } else if (error instanceof AssistantError) {
-          if (error.status !== 429) reportFailure("assistant", "ollama", error.cause ?? error);
+          if (error.status !== 429) reportFailure("assistant", model.provider, error.cause ?? error);
           emit({ type: "error", message: error.userMessage });
           stored = { text: error.userMessage, cards: shownCards, suggestions: [], error: true };
         } else {
-          reportFailure("assistant", "ollama", error);
+          reportFailure("assistant", model.provider, error);
           const message = "The trip assistant ran into a problem. Please try again.";
           emit({ type: "error", message });
           stored = { text: message, cards: shownCards, suggestions: [], error: true };

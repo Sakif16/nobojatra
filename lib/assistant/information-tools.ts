@@ -10,13 +10,14 @@ import { describeTrafficUnavailable, describeWeatherUnavailable } from "@/lib/fe
 import { formatLocalDateTime, formatTripDateTime, getLocalDateKey, localDateTimeToInstant } from "@/lib/trip-time";
 import { isInsideServiceArea, SCHEDULE_WINDOW_DAYS } from "@/lib/trip-input";
 import { resolveTripTimeZone } from "@/lib/trip-time-zone";
+import { getTrafficSampleIndices, limitRoutePoints } from "@/lib/routing";
 import { TrafficServiceError, type TripTrafficResult } from "@/lib/traffic-service";
 import type { NormalizedWeather } from "@/lib/weather";
 import { AssistantStopped, type OllamaTool, type ToolCall } from "@/lib/assistant/ollama";
 import { decidePlace, findSavedPlace, isHomeOrWork, modelPlaceName, normalizePlaceQuery } from "@/lib/assistant/places";
 import { askQuestion } from "@/lib/assistant/questions";
 import type { ToolContext, ToolOutcome } from "@/lib/assistant/tools";
-import type { AccountDetailsCard, ResolvedPlace } from "@/lib/assistant/types";
+import type { AccountDetailsCard, ResolvedPlace, TrafficRouteQuery, WeatherReading } from "@/lib/assistant/types";
 
 const ACCOUNT_SECTIONS = ["profile", "saved_places", "saved_trips", "trip_history", "recent_searches", "notifications", "reminders"] as const;
 const PROFILE_FIELDS = ["all", "preferences", "name", "email", "joined"] as const;
@@ -85,8 +86,13 @@ export const INFORMATION_TOOLS: OllamaTool[] = [
             type: "string",
             description: '"now" for current weather, "today", "tomorrow", YYYY-MM-DD for a day forecast, or YYYY-MM-DDTHH:mm for a specific local time at the place. A relative time such as tomorrowT09:00 also works. Forecasts are available up to five days out.',
           },
+          presentation: {
+            type: "string",
+            enum: ["overview", "answer"],
+            description: 'Use "overview" for a general weather request such as "weather in Gulshan" or "গুলশানের আবহাওয়া". Use "answer" for a specific question, comparison, advice, or request with other tasks.',
+          },
         },
-        required: ["place"],
+        required: ["place", "presentation"],
       },
     },
   },
@@ -103,6 +109,11 @@ export const INFORMATION_TOOLS: OllamaTool[] = [
           destination: { type: "string" },
           country: COUNTRY_PARAMETER,
           current_trip: { type: "boolean" },
+          presentation: {
+            type: "string",
+            enum: ["overview", "answer"],
+            description: 'Use "overview" for a standalone traffic update between two places. Use "answer" for advice, comparisons or a request with other tasks.',
+          },
           leave_at: {
             type: "string",
             description: 'For a route: "now" or a departure date and time, YYYY-MM-DDTHH:mm in the origin time zone; tomorrowT09:00 also works. With current_trip, omit this to use the trip’s planned departure.',
@@ -261,10 +272,9 @@ function resolveWhen(when: string, now: Date, timeZone: string) {
   return when.replace(/^(today|tomorrow)(?=$|T)/, (_, day) => day === "today" ? today : shiftedDay(today, 1));
 }
 
-function weatherSummary(reading: NormalizedWeather, timeZone: string) {
+function weatherMetrics(reading: NormalizedWeather) {
   return {
     kind: reading.kind,
-    time: formatTripDateTime(reading.forecastFor ?? reading.observedAt, timeZone),
     conditions: reading.conditionDescription,
     temperatureCelsius: reading.temperatureCelsius,
     feelsLikeCelsius: reading.feelsLikeCelsius,
@@ -273,6 +283,13 @@ function weatherSummary(reading: NormalizedWeather, timeZone: string) {
     precipitationMmPerHour: reading.precipitationMmPerHour,
     windKmh: reading.windKmh,
     visibilityMeters: reading.visibilityMeters,
+  };
+}
+
+function weatherSummary(reading: NormalizedWeather, timeZone: string) {
+  return {
+    ...weatherMetrics(reading),
+    time: formatTripDateTime(reading.forecastFor ?? reading.observedAt, timeZone),
   };
 }
 
@@ -288,6 +305,44 @@ function trafficSummary(traffic: TripTrafficResult, mode: "current" | "departure
     freeFlowMinutes: Math.ceil(totals.baselineDurationSec / 60),
     delayMinutes: Math.ceil(Math.max(0, totals.durationInTrafficSec - totals.baselineDurationSec) / 60),
   };
+}
+
+function routeTrafficReply(origin: string, destination: string, reading: ReturnType<typeof trafficSummary>, language: ToolContext["replyLanguage"]) {
+  const route = `${origin.split(",")[0]} → ${destination.split(",")[0]}`;
+  if (language === "bn") {
+    const congestion = { low: "হালকা", moderate: "মাঝারি", high: "বেশি", severe: "তীব্র" }[reading.congestion];
+    const minutes = new Intl.NumberFormat("bn").format(reading.travelMinutes);
+    return reading.mode === "current"
+      ? `${route} পথে এখন যানজট ${congestion}। যাত্রায় প্রায় ${minutes} মিনিট লাগতে পারে।`
+      : `${route} পথে ${reading.departure}-এ যানজট ${congestion} হতে পারে। আনুমানিক যাত্রার সময় ${minutes} মিনিট।`;
+  }
+  const congestion = reading.congestion === "low" ? "light" : reading.congestion === "high" ? "heavy" : reading.congestion;
+  return reading.mode === "current"
+    ? `${route} has ${congestion} traffic right now. Estimated drive time is ${reading.travelMinutes} minutes.`
+    : `${route} is expected to have ${congestion} traffic around ${reading.departure}, with an estimated drive time of ${reading.travelMinutes} minutes.`;
+}
+
+function emitTrafficRoute(
+  context: ToolContext,
+  origin: ResolvedPlace,
+  destination: ResolvedPlace,
+  result: TripTrafficResult,
+  reading: ReturnType<typeof trafficSummary>,
+  storedCoords?: [number, number][],
+) {
+  const indices = storedCoords ? getTrafficSampleIndices({ coords: storedCoords }) : null;
+  if (!result.legs?.length || (indices && indices.length !== result.legs.length + 1)) return;
+  const maxPoints = Math.floor(1800 / result.legs.length);
+  const segments = result.legs.flatMap((leg, index) => {
+    const coords = storedCoords && indices ? storedCoords.slice(indices[index], indices[index + 1] + 1) : leg.coords;
+    return coords && coords.length >= 2 ? [{ coords: limitRoutePoints(coords, maxPoints), congestionLevel: leg.congestionLevel }] : [];
+  });
+  if (segments.length !== result.legs.length) return;
+  context.emit({ type: "card", card: {
+    kind: "traffic-route", origin, destination, country: result.country, segments,
+    congestionLevel: reading.congestion, travelMinutes: reading.travelMinutes, checkedAt: reading.checkedAt,
+    ...(reading.mode === "departure_estimate" ? { departure: reading.departure } : {}),
+  } });
 }
 
 async function getScheduledTrips(args: Record<string, unknown>, context: ToolContext): Promise<ToolOutcome> {
@@ -364,11 +419,51 @@ async function getScheduledTrips(args: Record<string, unknown>, context: ToolCon
 }
 
 type LocatedPlace = { place: ResolvedPlace; country: CountryCode; label: string };
-type LocationFailure = { ok: false; message: string; options?: string[] };
+type LocationFailure = {
+  ok: false;
+  message: string;
+  options?: string[];
+  places?: { country: CountryCode; options: ResolvedPlace[] };
+};
 type LocationResult = { ok: true; location: LocatedPlace } | LocationFailure;
 
 function locationFailure(result: LocationFailure, context: ToolContext) {
   return askQuestion(context, result.message, result.options) ?? unavailable(result.message);
+}
+
+function trafficLocationFailure(
+  result: LocationFailure,
+  context: ToolContext,
+  role: "origin" | "destination",
+  trip: Omit<TrafficRouteQuery, "country">,
+): ToolOutcome {
+  if (!result.places) return locationFailure(result, context);
+  context.emit({ type: "card", card: {
+    kind: "place-choice",
+    question: result.message,
+    role,
+    query: trip[role],
+    options: result.places.options,
+    trafficRoute: { ...trip, country: result.places.country },
+  } });
+  return { content: JSON.stringify({ status: "needs_user_choice" }), stop: { reply: result.message } };
+}
+
+type SelectedTrafficPlace = { role: "origin" | "destination"; place: ResolvedPlace };
+
+/** Resume the traffic query that produced a place choice in this chat. */
+export async function resumeRouteTraffic(query: TrafficRouteQuery, selected: SelectedTrafficPlace, context: ToolContext) {
+  const outcome = await getTraffic({
+    origin: query.origin,
+    destination: query.destination,
+    country: query.country,
+    leave_at: query.leaveAt,
+    presentation: "overview",
+  }, context, { origin: query.originPlace, [selected.role]: selected.place });
+  const reply = outcome.stop?.reply ?? outcome.standaloneReply;
+  if (reply !== undefined) return reply;
+  const { message } = JSON.parse(outcome.content);
+  return typeof message === "string" ? message : "Traffic data is unavailable right now.";
 }
 
 function trafficDeparture(when: string, now: Date, timeZone: string) {
@@ -423,7 +518,12 @@ async function locate(query: string, requestedCountry: unknown, context: ToolCon
 
   const resolved = decidePlace(query, options);
   if (resolved.status === "choice") {
-    return { ok: false, message: `Which "${query}" do you mean?`, options: resolved.options.map((option) => option.label) };
+    return {
+      ok: false,
+      message: `Which "${query}" do you mean?`,
+      options: resolved.options.map((option) => option.label),
+      places: { country: market, options: resolved.options },
+    };
   }
   if (resolved.status !== "ok") {
     return { ok: false, message: `No supported location called "${query}" was found. Ask for a city, state or country to narrow it down.` };
@@ -444,11 +544,32 @@ async function getWeather(args: Record<string, unknown>, context: ToolContext): 
   const now = context.now.getTime();
   const forecastLimit = now + SCHEDULE_WINDOW_DAYS * DAY_MS;
   const { information } = context.deps;
+  function showWeather(reading: WeatherReading, followingReadings?: WeatherReading[]) {
+    context.emit({
+      type: "card",
+      card: {
+        kind: "weather",
+        location: label,
+        timeZone,
+        language: context.replyLanguage ?? "en",
+        reading,
+        ...(followingReadings ? { followingReadings } : {}),
+        map: { country, lat: place.lat, lng: place.lng },
+      },
+    });
+  }
+  function showReading(reading: NormalizedWeather, requestedTime?: string) {
+    showWeather({ ...weatherMetrics(reading), at: reading.forecastFor ?? reading.observedAt });
+    return {
+      ...ok({ ...where, requestedTime, reading: weatherSummary(reading, timeZone), shownInCard: true }),
+      standaloneReply: args.presentation === "overview" ? "" : undefined,
+    };
+  }
   context.emit({ type: "status", text: "Checking weather…" });
 
   try {
     if (when === "now") {
-      return ok({ ...where, reading: weatherSummary(await information.currentWeather(place), timeZone) });
+      return showReading(await information.currentWeather(place));
     }
     if (validDay(when)) {
       const start = localDateTimeToInstant(`${when}T00:00`, timeZone);
@@ -459,7 +580,9 @@ async function getWeather(args: Record<string, unknown>, context: ToolContext): 
 
       const entries = await information.periodForecast(place, start.instant, end.instant, now);
       if (entries.length === 0) return unavailable("No forecast entries are available for that date.");
-      return ok({ ...where, localDate: when, intervalHours: 3, readings: entries.map((reading) => weatherSummary(reading, timeZone)) });
+      const [first, ...rest] = entries.map((reading) => ({ ...weatherMetrics(reading), at: reading.forecastFor ?? reading.observedAt }));
+      showWeather(first, rest);
+      return ok({ ...where, localDate: when, intervalHours: 3, readings: entries.map((reading) => weatherSummary(reading, timeZone)), shownInCard: true });
     }
     if (!LOCAL_TIME.test(when)) return unavailable("Use a date or local date and time for a weather forecast.");
     const target = localDateTimeToInstant(when, timeZone);
@@ -468,7 +591,7 @@ async function getWeather(args: Record<string, unknown>, context: ToolContext): 
       return unavailable("Weather forecasts are available for upcoming times within five days.");
     }
     const reading = await information.timedForecast(place, target.instant, now);
-    return ok({ ...where, requestedTime: formatTripDateTime(target.instant, timeZone), reading: weatherSummary(reading, timeZone) });
+    return showReading(reading, formatTripDateTime(target.instant, timeZone));
   } catch (error) {
     if (context.signal?.aborted) throw new AssistantStopped();
     if (error instanceof Error && error.message === "No forecast is available for that departure time.") {
@@ -478,7 +601,11 @@ async function getWeather(args: Record<string, unknown>, context: ToolContext): 
   }
 }
 
-async function getTraffic(args: Record<string, unknown>, context: ToolContext): Promise<ToolOutcome> {
+async function getTraffic(
+  args: Record<string, unknown>,
+  context: ToolContext,
+  verifiedPlaces?: Partial<Record<SelectedTrafficPlace["role"], ResolvedPlace>>,
+): Promise<ToolOutcome> {
   const features = getServerFeatures(process.env);
   const { information } = context.deps;
   const when = text(args.leave_at);
@@ -495,12 +622,11 @@ async function getTraffic(args: Record<string, unknown>, context: ToolContext): 
       const departure = when ? trafficDeparture(when, context.now, timeZone) : undefined;
       if (departure === null) return unavailable("Choose a valid local departure time within the next five days.");
       const result = await information.tripConditions(trip.tripHistoryId, trip.routeId, "traffic", departure);
-      return result?.traffic
-        ? ok({
-            source: "TomTom",
-            traffic: trafficSummary(result.traffic, (departure?.mode === "now" || (!departure && trip.leaveAt === "now")) ? "current" : "departure_estimate"),
-          })
-        : unavailable(describeTrafficUnavailable(context.country, features));
+      if (!result?.traffic) return unavailable(describeTrafficUnavailable(context.country, features));
+      const mode = departure?.mode === "now" || (!departure && trip.leaveAt === "now") ? "current" : "departure_estimate";
+      const traffic = trafficSummary(result.traffic, mode);
+      emitTrafficRoute(context, trip.origin, trip.destination, result.traffic, traffic, result.routeCoords);
+      return ok({ source: "TomTom", traffic });
     }
 
     const query = text(args.place);
@@ -512,8 +638,16 @@ async function getTraffic(args: Record<string, unknown>, context: ToolContext): 
       return unavailable(describeTrafficUnavailable(args.country, features));
     }
 
-    const start = await locate(query || origin, args.country, context);
-    if (!start.ok) return locationFailure(start, context);
+    const locateEnd = (role: "origin" | "destination", name: string, country: unknown): Promise<LocationResult> => {
+      const verified = verifiedPlaces?.[role];
+      if (verified && isCountryCode(country)) {
+        return Promise.resolve({ ok: true, location: { place: verified, country, label: verified.label } });
+      }
+      return locate(name, country, context);
+    };
+    const tripQuery = { origin, destination, leaveAt: when || "now" };
+    const start = await locateEnd("origin", query || origin, args.country);
+    if (!start.ok) return query ? locationFailure(start, context) : trafficLocationFailure(start, context, "origin", tripQuery);
     const { place, country, label } = start.location;
     if (!COUNTRY_CONFIG[country].liveTraffic || !features.liveTraffic) {
       return unavailable(describeTrafficUnavailable(country, features));
@@ -529,20 +663,20 @@ async function getTraffic(args: Record<string, unknown>, context: ToolContext): 
       });
     }
 
-    const end = await locate(destination, country, context);
-    if (!end.ok) return locationFailure(end, context);
+    const end = await locateEnd("destination", destination, country);
+    if (!end.ok) return trafficLocationFailure(end, context, "destination", { ...tripQuery, originPlace: place });
     if (place.lat === end.location.place.lat && place.lng === end.location.place.lng) {
       return unavailable("Choose two different places for route traffic.");
     }
     const departure = trafficDeparture(when || "now", context.now, timeZone);
     if (!departure) return unavailable("Choose a valid local departure time within the next five days.");
     const result = await information.routeTraffic([place, end.location.place], departure, country);
-    return ok({
-      source: "TomTom",
-      origin: label,
-      destination: end.location.label,
-      traffic: trafficSummary(result, departure.mode === "now" ? "current" : "departure_estimate"),
-    });
+    const traffic = trafficSummary(result, departure.mode === "now" ? "current" : "departure_estimate");
+    emitTrafficRoute(context, place, end.location.place, result, traffic);
+    return {
+      ...ok({ source: "TomTom", origin: label, destination: end.location.label, traffic }),
+      standaloneReply: args.presentation === "overview" ? routeTrafficReply(label, end.location.label, traffic, context.replyLanguage) : undefined,
+    };
   } catch (error) {
     if (context.signal?.aborted) throw new AssistantStopped();
     return unavailable(error instanceof TrafficServiceError ? error.userMessage : "Traffic data is unavailable right now.");

@@ -11,6 +11,7 @@ import { budgetReachedMessage, ProviderBudgetError, spendProviderBudget } from "
  */
 
 export type OllamaToolCall = {
+  id?: string;
   function: { name: string; arguments: Record<string, unknown> };
 };
 
@@ -25,6 +26,7 @@ export type OllamaTool = {
 };
 
 export type ToolCall = {
+  id?: string;
   name: string;
   /** null when the model sent arguments that are not a JSON object. */
   arguments: Record<string, unknown> | null;
@@ -47,6 +49,16 @@ export class AssistantError extends Error {
     this.userMessage = userMessage;
     this.status = status;
   }
+}
+
+export class OllamaResponseError extends AssistantError {
+  constructor(message: string, status: number, public upstreamStatus: number, public creditsExhausted = false) {
+    super(message, status, new Error(`Ollama responded ${upstreamStatus}`));
+  }
+}
+
+function reportsExhaustedCredits(error: unknown) {
+  return typeof error === "string" && /\b(?:monthly usage limit|insufficient credits|out of (?:usage )?credits|no (?:remaining )?(?:usage )?credits|add (?:more )?(?:usage )?credits to continue)\b/i.test(error);
 }
 
 const DEFAULT_BASE_URL = "https://ollama.com/api";
@@ -101,18 +113,26 @@ export function parseToolCalls(raw: unknown): ToolCall[] {
   if (!Array.isArray(list)) return [];
 
   return list.flatMap((entry) => {
-    const fn = parseJsonObject(entry)?.function;
-    const call = parseJsonObject(fn);
+    const tool = parseJsonObject(entry);
+    const call = parseJsonObject(tool?.function);
     const name = typeof call?.name === "string" ? call.name.trim() : "";
 
-    return name ? [{ name, arguments: parseJsonObject(call?.arguments) }] : [];
+    const id = tool?.id;
+    return name ? [{ name, arguments: parseJsonObject(call?.arguments), ...(typeof id === "string" && id ? { id } : {}) }] : [];
   });
 }
 
-type ChatDeps = {
+export type ChatDeps = {
   fetch?: typeof fetch;
   spend?: typeof spendProviderBudget;
   env?: Record<string, string | undefined>;
+};
+
+export type ChatInput = {
+  messages: OllamaMessage[];
+  tools: OllamaTool[];
+  onDelta?: (text: string) => void;
+  signal?: AbortSignal;
 };
 
 /** The user pressed Stop: the turn ends quietly, with nothing to report. */
@@ -137,12 +157,7 @@ type ChatChunk = {
  * AssistantStopped rather than an error.
  */
 export async function ollamaChat(
-  { messages, tools, onDelta, signal }: {
-    messages: OllamaMessage[];
-    tools: OllamaTool[];
-    onDelta?: (text: string) => void;
-    signal?: AbortSignal;
-  },
+  { messages, tools, onDelta, signal }: ChatInput,
   { fetch: doFetch = fetch, spend = spendProviderBudget, env = process.env }: ChatDeps = {},
 ): Promise<ChatResult> {
   const config = getOllamaConfig(env);
@@ -195,14 +210,26 @@ export async function ollamaChat(
 
   if (!response.ok) {
     const status = response.status;
-    throw new AssistantError(
+    if (status === 402 || status === 429) {
+      const body: ChatChunk | null = await response.json().catch(() => null);
+      if (signal?.aborted) throw new AssistantStopped();
+      const creditsExhausted = status === 402 || reportsExhaustedCredits(body?.error);
+
+      throw new OllamaResponseError(
+        creditsExhausted
+          ? "The trip assistant has reached its monthly AI usage limit. Please try again once credits are available."
+          : "The trip assistant is busy right now. Please try again in a minute.",
+        429, status, creditsExhausted,
+      );
+    }
+
+    await response.body?.cancel().catch(() => {});
+    if (signal?.aborted) throw new AssistantStopped();
+    throw new OllamaResponseError(
       status === 401 || status === 403
         ? "The trip assistant is not set up correctly on this server."
-        : status === 429
-          ? "The trip assistant is busy right now. Please try again in a minute."
-          : "The trip assistant is unavailable right now. Please try again.",
-      status === 429 ? 429 : 503,
-      new Error(`Ollama responded ${status}`),
+        : "The trip assistant is unavailable right now. Please try again.",
+      503, status,
     );
   }
 
@@ -240,7 +267,9 @@ export async function ollamaChat(
     } catch (error) {
       throw unreadable(error);
     }
-    if (chunk.error) throw new AssistantError("The trip assistant is unavailable right now. Please try again.", 503, new Error(String(chunk.error)));
+    if (chunk.error) {
+      throw new OllamaResponseError("The trip assistant is unavailable right now. Please try again.", 503, 500, reportsExhaustedCredits(chunk.error));
+    }
     const text = chunk.message?.content;
     if (typeof text === "string" && text) {
       content += text;

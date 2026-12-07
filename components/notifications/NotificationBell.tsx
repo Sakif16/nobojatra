@@ -444,7 +444,7 @@ export default function NotificationBell() {
               ? `Notifications, ${unreadCount} unread`
               : "Notifications"
           }
-          className="relative inline-flex size-10 items-center justify-center rounded-full border border-border bg-background text-foreground transition hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+          className="relative inline-flex size-11 shrink-0 items-center justify-center rounded-full border border-border bg-background text-foreground transition hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none lg:size-10"
         >
           <Bell className="size-4" aria-hidden />
 

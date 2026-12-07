@@ -4,7 +4,7 @@ import { Popover } from "@base-ui/react/popover";
 import L from "leaflet";
 import { CloudSun, TriangleAlert } from "lucide-react";
 import Image from "next/image";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Marker, useMap } from "react-leaflet";
 import { useServerFeatures } from "@/components/features/FeatureProvider";
@@ -20,10 +20,11 @@ const WEATHER_TTL_MS = 5 * 60_000;
 type Props = {
   point: LatLng;
   role: string;
-  pinLabel: "A" | "B" | number;
+  pinLabel: "A" | "B" | number | "weather";
   animationDelay: number;
   country: CountryCode;
   accessNotes: string[];
+  details?: ReactNode;
 };
 
 type WeatherState =
@@ -71,7 +72,7 @@ function WeatherDetails({ reading }: { reading: PlaceWeather }) {
   );
 }
 
-export default function PlaceWeatherMarker({ point, role, pinLabel, animationDelay, country, accessNotes }: Props) {
+export default function PlaceWeatherMarker({ point, role, pinLabel, animationDelay, country, accessNotes, details }: Props) {
   const map = useMap();
   const features = useServerFeatures();
   const [weather, setWeather] = useState<WeatherState>({ status: "idle" });
@@ -90,7 +91,7 @@ export default function PlaceWeatherMarker({ point, role, pinLabel, animationDel
   useEffect(() => () => lookup.current?.abort(), []);
 
   async function handleOpenChange(open: boolean) {
-    if (!open || !features.weather || lookup.current || (weather.status === "ready" && weather.expiresAt > Date.now())) return;
+    if (details || !open || !features.weather || lookup.current || (weather.status === "ready" && weather.expiresAt > Date.now())) return;
 
     const request = new AbortController();
     lookup.current = request;
@@ -124,7 +125,7 @@ export default function PlaceWeatherMarker({ point, role, pinLabel, animationDel
             className="block size-8 cursor-pointer rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           >
             <span className="planner-pin planner-pin-pop" style={{ animationDelay: `${animationDelay}ms` }} aria-hidden="true">
-              <span className="planner-pin-circle">{pinLabel}</span>
+              <span className="planner-pin-circle">{pinLabel === "weather" ? <CloudSun size={16} /> : pinLabel}</span>
               {name && <span className="planner-pin-name">{name}</span>}
             </span>
           </Popover.Trigger>
@@ -138,23 +139,27 @@ export default function PlaceWeatherMarker({ point, role, pinLabel, animationDel
               className="z-1001 data-anchor-hidden:invisible"
             >
               <Popover.Popup initialFocus={false} className="w-68 max-w-(--available-width) max-h-(--available-height) overflow-y-auto rounded-xl border border-border bg-card p-3.5 leading-normal text-card-foreground shadow-xl">
-                {name && <p className="text-xs font-medium text-primary">{role}</p>}
-                <Popover.Title className="mt-0.5 text-base leading-snug font-semibold wrap-break-word">{name || role}</Popover.Title>
-                {address && <Popover.Description className="mt-0.5 text-xs wrap-break-word text-muted-foreground">{address}</Popover.Description>}
-                <div className="mt-2.5 border-t border-border pt-2.5" aria-live="polite">
-                  {features.weather && weather.status === "ready" ? <WeatherDetails reading={weather.reading} /> : (
-                    <p className="text-xs text-muted-foreground">
-                      {features.weather && (weather.status === "loading" || weather.status === "idle")
-                        ? "Checking local weather…"
-                        : `${describeWeatherUnavailable(features)}.`}
-                    </p>
-                  )}
-                </div>
-                {accessNotes.length > 0 && (
-                  <div className="mt-2.5 flex gap-1.5 border-t border-border pt-2.5 text-xs text-muted-foreground">
-                    <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-primary" aria-hidden="true" />
-                    <div className="space-y-1">{accessNotes.map((note) => <p key={note}>{note}</p>)}</div>
-                  </div>
+                {!details && name && <p className="text-xs font-medium text-primary">{role}</p>}
+                <Popover.Title className={details ? "sr-only" : "mt-0.5 text-base leading-snug font-semibold wrap-break-word"}>{name || role}</Popover.Title>
+                {details ?? (
+                  <>
+                    {address && <Popover.Description className="mt-0.5 text-xs wrap-break-word text-muted-foreground">{address}</Popover.Description>}
+                    <div className="mt-2.5 border-t border-border pt-2.5" aria-live="polite">
+                      {features.weather && weather.status === "ready" ? <WeatherDetails reading={weather.reading} /> : (
+                        <p className="text-xs text-muted-foreground">
+                          {features.weather && (weather.status === "loading" || weather.status === "idle")
+                            ? "Checking local weather…"
+                            : `${describeWeatherUnavailable(features)}.`}
+                        </p>
+                      )}
+                    </div>
+                    {accessNotes.length > 0 && (
+                      <div className="mt-2.5 flex gap-1.5 border-t border-border pt-2.5 text-xs text-muted-foreground">
+                        <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-primary" aria-hidden="true" />
+                        <div className="space-y-1">{accessNotes.map((note) => <p key={note}>{note}</p>)}</div>
+                      </div>
+                    )}
+                  </>
                 )}
               </Popover.Popup>
             </Popover.Positioner>

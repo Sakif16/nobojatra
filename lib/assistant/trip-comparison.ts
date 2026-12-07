@@ -39,7 +39,7 @@ function timeWithTraffic(fares: FaresBody | null) {
   return positive(seconds) && Number.isFinite(dwell) && dwell >= 0 ? Math.ceil(seconds / 60 + dwell) : null;
 }
 
-function usableFare(option: FareOption) {
+export function usableFare(option: FareOption) {
   const { low, mid, high } = option.fare;
   return option.eligible && !option.weatherBlocked && positive(low) && positive(mid) && positive(high) && low <= mid && mid <= high;
 }

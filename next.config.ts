@@ -15,8 +15,8 @@ import type { NextConfig } from "next";
 //     http://localhost, so it does not get in the way of development.
 //   - The permissions policy allows location, which "use my location" needs,
 //     and the camera only for the embedded live-cams app, which the iframe in
-//     components/live-cams/LiveCamsFrame hands it to. The microphone is off:
-//     nothing here asks for it.
+//     components/live-cams/LiveCamsFrame hands it to. The trip assistant asks
+//     for microphone access on the app's own origin.
 // Keep in step with LIVE_CAMS_URL in lib/live-cams.ts; a test checks it.
 const LIVE_CAMS_ORIGIN = "https://traffic-punk-re.onrender.com";
 
@@ -30,7 +30,7 @@ const securityHeaders = [
   },
   {
     key: "Permissions-Policy",
-    value: `geolocation=(self), camera=(self "${LIVE_CAMS_ORIGIN}"), microphone=()`,
+    value: `geolocation=(self), camera=(self "${LIVE_CAMS_ORIGIN}"), microphone=(self)`,
   },
 ];
 
