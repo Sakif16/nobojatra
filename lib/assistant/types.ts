@@ -1,4 +1,5 @@
 import type { CountryCode } from "@/lib/country-config";
+import type { TrafficLevel } from "@/lib/routing";
 
 /**
  * Shapes shared by the trip assistant's endpoint and its chat panel.
@@ -115,11 +116,21 @@ export type RideSummary = {
   tags: string[];
 };
 
+export type TrafficRouteQuery = {
+  origin: string;
+  destination: string;
+  country: CountryCode;
+  leaveAt: string;
+  originPlace?: ResolvedPlace;
+};
+
 export type PlaceChoiceCard = {
   kind: "place-choice";
+  question?: string;
   role: "origin" | "destination" | "stop";
   query: string;
   options: ResolvedPlace[];
+  trafficRoute?: TrafficRouteQuery;
 };
 
 export type TripCard = {
@@ -181,7 +192,19 @@ export type WeatherCard = {
   map?: { country: CountryCode; lat: number; lng: number };
 };
 
-export type AssistantCard = PlaceChoiceCard | TripCard | AccountDetailsCard | QuestionCard | WeatherCard
+export type TrafficRouteCard = {
+  kind: "traffic-route";
+  origin: ResolvedPlace;
+  destination: ResolvedPlace;
+  country: CountryCode;
+  segments: { coords: [number, number][]; congestionLevel: TrafficLevel }[];
+  congestionLevel: TrafficLevel;
+  travelMinutes: number;
+  checkedAt: string;
+  departure?: string;
+};
+
+export type AssistantCard = PlaceChoiceCard | TripCard | AccountDetailsCard | QuestionCard | WeatherCard | TrafficRouteCard
   | { kind: "saved-plan"; tripHistoryId: string };
 
 export type AssistantEvent =

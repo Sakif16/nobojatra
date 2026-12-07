@@ -1,11 +1,12 @@
 import type { CountryCode } from "@/lib/country-config";
-import { AssistantStopped, type ChatResult, type OllamaMessage, type OllamaTool } from "@/lib/assistant/ollama";
+import { AssistantStopped, type ChatInput, type ChatResult, type OllamaMessage } from "@/lib/assistant/ollama";
 import { buildSystemPrompt } from "@/lib/assistant/prompt";
 import type { SavedPlace } from "@/lib/assistant/places";
 import { runTool, runTripAction, TOOL_DEFINITIONS, type ToolContext, type ToolDeps } from "@/lib/assistant/tools";
 import { suggestNextSteps } from "@/lib/assistant/followups";
 import { ASK_QUESTION_TOOL } from "@/lib/assistant/questions";
-import type { AssistantCard, AssistantContext, AssistantEvent, AssistantMessage, Suggestion, TripCard } from "@/lib/assistant/types";
+import { resumeRouteTraffic } from "@/lib/assistant/information-tools";
+import type { AssistantCard, AssistantContext, AssistantEvent, AssistantMessage, ResolvedPlace, Suggestion, TrafficRouteQuery, TripCard } from "@/lib/assistant/types";
 
 /**
  * One user message, answered.
@@ -70,6 +71,7 @@ export async function runAssistantTurn({
   deps,
   chat,
   emit,
+  trafficChoice,
   now = new Date(),
   clock = Date.now,
   signal,
@@ -78,8 +80,9 @@ export async function runAssistantTurn({
   context: AssistantContext;
   profile: TurnProfile;
   deps: ToolDeps;
-  chat: (input: { messages: OllamaMessage[]; tools: OllamaTool[]; onDelta?: (text: string) => void; signal?: AbortSignal }) => Promise<ChatResult>;
+  chat: (input: ChatInput) => Promise<ChatResult>;
   emit: (event: AssistantEvent) => void;
+  trafficChoice?: { query: TrafficRouteQuery; role: "origin" | "destination"; place: ResolvedPlace };
   now?: Date;
   clock?: () => number;
   /** The user's Stop. */
@@ -132,8 +135,10 @@ export async function runAssistantTurn({
   ];
   const usage: TurnUsage = { calls: 0, input: 0, output: 0 };
   if (signal?.aborted) throw new AssistantStopped();
-  const action = await runTripAction(userMessage, toolContext);
-  let reply = action?.stop?.reply ?? null;
+  let reply = trafficChoice
+    ? await resumeRouteTraffic(trafficChoice.query, trafficChoice, toolContext)
+    : (await runTripAction(userMessage, toolContext))?.stop?.reply ?? null;
+  if (signal?.aborted) throw new AssistantStopped();
   if (!reply) emit({ type: "status", text: "Thinking…" });
 
   while (usage.calls < MAX_MODEL_CALLS && reply === null) {
@@ -170,7 +175,7 @@ export async function runAssistantTurn({
     messages.push({
       role: "assistant",
       content: result.content,
-      tool_calls: calls.map((call) => ({ function: { name: call.name, arguments: call.arguments ?? {} } })),
+      tool_calls: calls.map((call) => ({ id: call.id, function: { name: call.name, arguments: call.arguments ?? {} } })),
     });
 
     for (const call of calls) {
@@ -189,10 +194,10 @@ export async function runAssistantTurn({
         reply = outcome.stop.reply;
         break;
       }
-      // A standalone overview is fully answered by its card. Multi-tool turns
-      // still get a model reply so every requested part can be addressed.
-      if (outcome.cardOnly && usage.calls === 1 && result.toolCalls.length === 1) {
-        reply = "";
+      // A standalone overview can answer directly from the tool. Multi-tool
+      // turns still get a model reply so every requested part is addressed.
+      if (outcome.standaloneReply !== undefined && usage.calls === 1 && result.toolCalls.length === 1) {
+        reply = outcome.standaloneReply;
         break;
       }
     }

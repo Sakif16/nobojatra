@@ -24,6 +24,10 @@ const sameName = (query: string, label: string) =>
 
 type PickPlace = (query: string, place: ResolvedPlace) => void;
 
+function WriteAnswer({ onWrite }: { onWrite: () => void }) {
+  return <button type="button" onClick={onWrite} className="mt-1 min-h-11 rounded-md px-2 text-left text-xs text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">Type another answer</button>;
+}
+
 export function AccountDetails({ card }: { card: AccountDetailsCard }) {
   return (
     <div className="rounded-xl border border-border bg-background/50 p-3">
@@ -51,42 +55,38 @@ export function QuestionChoices({ card, onAnswer, onWrite, disabled }: {
       <legend className="max-w-full px-1 text-sm font-medium wrap-break-word text-foreground">{card.question}</legend>
       <div className="flex flex-wrap gap-1.5">
         {card.options.map((answer) => (
-          <button key={answer} type="button" onClick={() => onAnswer(answer)} className="max-w-full rounded-lg border border-primary/40 px-3 py-2 text-left text-xs wrap-break-word text-primary hover:bg-primary/10 focus-visible:outline-2 focus-visible:outline-ring disabled:border-border disabled:text-muted-foreground">
+          <button key={answer} type="button" onClick={() => onAnswer(answer)} className="min-h-11 max-w-full rounded-lg border border-primary/40 px-3 py-2 text-left text-xs wrap-break-word text-primary hover:bg-primary/10 focus-visible:outline-2 focus-visible:outline-ring disabled:border-border disabled:text-muted-foreground">
             {answer}
           </button>
         ))}
       </div>
-      {!disabled && (
-        <button type="button" onClick={onWrite} className="mt-2 rounded text-xs text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
-          Type another answer
-        </button>
-      )}
+      {!disabled && <WriteAnswer onWrite={onWrite} />}
     </fieldset>
   );
 }
 
-export function PlaceChoice({ card, onPick, disabled }: { card: PlaceChoiceCard; onPick: PickPlace; disabled: boolean }) {
+export function PlaceChoice({ card, onPick, onWrite, disabled }: { card: PlaceChoiceCard; onPick: PickPlace; onWrite: () => void; disabled: boolean }) {
   return (
-    <div className="rounded-xl border border-border bg-background/50 p-3">
-      <p className="text-xs text-muted-foreground">Which &ldquo;{card.query}&rdquo;?</p>
-      <div className="mt-2 flex flex-col gap-1.5">
+    <fieldset disabled={disabled} className="min-w-0 rounded-xl border border-border bg-background/50 px-3 pt-1.5 pb-2">
+      <legend className="max-w-full px-1 text-sm font-medium wrap-break-word text-foreground">{card.question ?? `Which “${card.query}” do you mean?`}</legend>
+      <div className="flex flex-col gap-1.5">
         {card.options.map((option) => (
           <button
             key={`${option.lat},${option.lng}`}
             type="button"
-            disabled={disabled}
             onClick={() => onPick(card.query, option)}
-            className="flex items-start gap-2 rounded-lg border border-border px-2.5 py-2 text-left text-xs text-foreground transition-colors hover:bg-muted disabled:opacity-50"
+            className="flex min-h-11 items-start gap-2 rounded-lg border border-border px-2.5 py-2 text-left text-xs text-foreground transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
           >
             <MapPin className="mt-0.5 size-3.5 shrink-0 text-primary" aria-hidden />
             <span className="min-w-0">
               <span className="block font-medium">{shortName(option.label)}</span>
-              <span className="block truncate text-muted-foreground" title={option.label}>{option.label}</span>
+              {option.label.includes(",") && <span className="block truncate text-muted-foreground" title={option.label}>{option.label.slice(option.label.indexOf(",") + 1).trim()}</span>}
             </span>
           </button>
         ))}
       </div>
-    </div>
+      {!disabled && <WriteAnswer onWrite={onWrite} />}
+    </fieldset>
   );
 }
 

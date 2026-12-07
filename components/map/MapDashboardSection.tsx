@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
+import { X } from "lucide-react";
 import AssistantWeatherCard from "@/components/assistant/AssistantWeatherCard";
 import RouteFinderForm, { type RouteFormValues } from "./RouteFinderForm";
 import PlanAgainCards, { type FrequentTripCard } from "@/components/home/PlanAgainCards";
@@ -15,9 +16,11 @@ import { useAssistantPlanner } from "./AssistantPlannerProvider";
 import MapShell, { MAP_OVERLAY_RESERVE } from "@/components/layout/MapShell";
 import { SkeletonRows } from "@/components/ui/skeleton";
 import Panel from "@/components/ui/panel";
+import { buttonVariants } from "@/components/ui/button";
 import type { SavedPlaceOption } from "./PlaceAutocomplete";
 import {
   fetchRoutes,
+  TRAFFIC_LEVEL_LABELS,
   updateTripHistorySelectedRoute,
   type RouteResult,
   type TripTrafficResult,
@@ -151,7 +154,7 @@ function Planner({
   restoreError,
 }: Props) {
   const country = useCountry();
-  const { tripFocus, weatherFocus, setWeatherFocus } = useAssistantPlanner();
+  const { tripFocus, weatherFocus, setWeatherFocus, trafficFocus, setTrafficFocus } = useAssistantPlanner();
   const restored = initialResults?.country === country ? initialResults : null;
   const features = useServerFeatures();
   const router = useRouter();
@@ -199,8 +202,25 @@ function Planner({
     trafficRequestRef.current += 1;
   }, []);
 
+  const openedFromAssistant = restored !== null
+    && tripFocus?.tripHistoryId === restored.tripHistoryId
+    && tripFocus.routeId === restored.selectedRouteId;
+  const checkSelectedTraffic = useEffectEvent(() => {
+    const route = routes.find((option) => option.id === activeRouteId);
+    if (route && trafficDeparture) void loadRouteTraffic(route, routes, trafficDeparture);
+  });
+  useEffect(() => {
+    if (!openedFromAssistant) return;
+    const requestId = trafficRequestRef.current;
+    const timer = window.setTimeout(() => {
+      if (requestId === trafficRequestRef.current) checkSelectedTraffic();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [openedFromAssistant]);
+
   async function handleRouteSelect(routeId: string) {
     setWeatherFocus(null);
+    setTrafficFocus(null);
     if (routeId !== activeRouteId) setRouteChanged(true);
     setActiveRouteId(routeId);
 
@@ -248,6 +268,7 @@ function Planner({
    */
   function clearResults() {
     setWeatherFocus(null);
+    setTrafficFocus(null);
     searchRef.current?.abort();
     searchRef.current = null;
     trafficCacheRef.current?.abort();
@@ -515,8 +536,9 @@ function Planner({
               square
               choreographed
               routeChanged={routeChanged}
-              overlayReserve={hasResults ? (showFarePreview ? { ...MAP_OVERLAY_RESERVE, height: 470 } : MAP_OVERLAY_RESERVE) : null}
+              overlayReserve={trafficFocus ? MAP_OVERLAY_RESERVE : hasResults ? (showFarePreview ? { ...MAP_OVERLAY_RESERVE, height: 470 } : MAP_OVERLAY_RESERVE) : null}
               weatherFocus={weatherFocus}
+              trafficPreview={trafficFocus}
               onClearWeather={() => setWeatherFocus(null)}
               country={country}
               origin={origin}
@@ -529,7 +551,23 @@ function Planner({
               trafficLoading={trafficLoading}
             />
         }
-        overlay={weatherFocus ? (
+        overlay={trafficFocus ? (
+            <section aria-label="Traffic route details">
+              <Panel className="bg-card shadow-lg">
+                <div className="flex items-start justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-foreground">
+                    {trafficFocus.origin.label.split(",")[0]} → {trafficFocus.destination.label.split(",")[0]}
+                  </h2>
+                  <button type="button" aria-label="Dismiss traffic route" onClick={() => setTrafficFocus(null)} className={buttonVariants({ variant: "ghost", size: "icon", className: "size-11" })}>
+                    <X aria-hidden="true" />
+                  </button>
+                </div>
+                <p className="text-sm text-foreground">{TRAFFIC_LEVEL_LABELS[trafficFocus.congestionLevel]} · {trafficFocus.travelMinutes} min estimated</p>
+                {trafficFocus.departure && <p className="mt-1 text-xs text-muted-foreground">Departing {trafficFocus.departure}</p>}
+                <p className="mt-2 text-xs text-muted-foreground">TomTom · Checked {trafficFocus.checkedAt}</p>
+              </Panel>
+            </section>
+          ) : weatherFocus ? (
             <Panel className="bg-card">
               <AssistantWeatherCard key={weatherFocus.revision} card={weatherFocus.card} embedded onDismiss={() => setWeatherFocus(null)} />
             </Panel>
@@ -544,6 +582,7 @@ function Planner({
                 trafficLoading={trafficLoading}
                 trafficError={trafficError}
                 liveTrafficAvailable={canRequestTraffic(country, features)}
+                onRetryTraffic={trafficDeparture ? () => void loadRouteTraffic(shownRoute, routes, trafficDeparture) : undefined}
                 departure={trafficDeparture?.scheduledAt ? formatTripDateTime(trafficDeparture.scheduledAt, trafficDeparture.timeZone) : null}
                 accessNote={accessNotes[0]}
                 canViewFares={Boolean(tripHistoryId)}

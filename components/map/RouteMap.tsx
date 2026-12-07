@@ -14,6 +14,7 @@ import { Maximize2, TrafficCone } from "lucide-react";
 import AssistantWeatherCard from "@/components/assistant/AssistantWeatherCard";
 import { useServerFeatures } from "@/components/features/FeatureProvider";
 import { COUNTRY_CONFIG, type CountryCode } from "@/lib/country-config";
+import type { TrafficRouteCard } from "@/lib/assistant/types";
 import { canRequestTraffic } from "@/lib/feature-messages";
 import { describeAccessGap } from "@/lib/route-access";
 import PlaceWeatherMarker from "./PlaceWeatherMarker";
@@ -34,15 +35,16 @@ const ROUTE_STROKES = [
   { layer: "core", color: "#fff0d9", weight: 2, opacity: 0.9 },
 ] as const;
 
-function AnimatedRouteSegment({ positions, stroke, trafficColor, delay, duration }: {
+function RouteStroke({ positions, stroke, trafficColor, delay = 0, duration }: {
   positions: RouteResult["coords"];
   stroke: (typeof ROUTE_STROKES)[number];
   trafficColor?: string;
-  delay: number;
-  duration: number;
+  delay?: number;
+  duration?: number;
 }) {
   const line = useRef<L.Polyline | null>(null);
   useEffect(() => {
+    if (duration === undefined) return;
     const element = line.current?.getElement() as SVGPathElement | undefined;
     element?.setAttribute("pathLength", "1");
     element?.style.setProperty("--planner-delay", `${delay}ms`);
@@ -58,7 +60,7 @@ function AnimatedRouteSegment({ positions, stroke, trafficColor, delay, duration
       opacity: trafficColor && layer === "glow" ? 0.5 : stroke.opacity,
       lineCap: "round",
       lineJoin: "round",
-      className: `planner-route planner-route-segment planner-route-${layer}`,
+      className: `${duration === undefined ? "planner-traffic-preview" : "planner-route planner-route-segment"} planner-route-${layer}`,
     }} />
   );
 }
@@ -96,7 +98,7 @@ function SelectedRoute({ coords, traffic, delay, duration }: {
   return ROUTE_STROKES.flatMap((stroke) => segments.map((segment, index) => {
     const leg = traffic?.legs[index];
     return (
-      <AnimatedRouteSegment
+      <RouteStroke
         key={`${stroke.layer}-${index}`}
         positions={segment.positions}
         stroke={stroke}
@@ -150,6 +152,7 @@ type Props = {
   overlayReserve?: MapOverlayReserve | null;
   weatherFocus?: WeatherFocus | null;
   onClearWeather?: () => void;
+  trafficPreview?: TrafficRouteCard | null;
 };
 
 function TrafficLegend({
@@ -221,10 +224,12 @@ function FitBounds({
   routes,
   fitRequest,
   reserve,
+  trafficPreview,
 }: { origin: LatLng; destination: LatLng; stops: LatLng[]; routes: RouteResult[];
   /** Bumped by the "Fit route" button to refit after the user has panned away. */
   fitRequest: number;
   reserve: MapOverlayReserve | null | undefined;
+  trafficPreview?: TrafficRouteCard | null;
 }) {
   const map = useMap();
   // Read at fit time rather than refitting when it changes: a card appearing
@@ -241,6 +246,7 @@ function FitBounds({
       [destination.lat, destination.lng],
       ...stops.map((s): [number, number] => [s.lat, s.lng]),
       ...routes.flatMap((r) => r.coords),
+      ...(trafficPreview?.segments.flatMap((segment) => segment.coords) ?? []),
     ];
     if (points.length === 0) return;
     const bounds = L.latLngBounds(points);
@@ -249,7 +255,7 @@ function FitBounds({
     // Re-run whenever the route set or any waypoint changes, and when the user
     // asks for the route back.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [origin.lat, origin.lng, destination.lat, destination.lng, stops, routes, fitRequest]);
+  }, [origin.lat, origin.lng, destination.lat, destination.lng, stops, routes, fitRequest, trafficPreview]);
 
   return null;
 }
@@ -316,15 +322,18 @@ function MapControl({ position, children }: { position: L.ControlPosition; child
   return createPortal(children, element);
 }
 
+const NO_STOPS: LatLng[] = [];
+const NO_ROUTES: RouteResult[] = [];
+
 export default function RouteMap({
   square = false,
   choreographed = false,
   routeChanged = false,
-  country,
-  origin,
-  destination,
-  stops,
-  routes,
+  country: plannerCountry,
+  origin: plannedOrigin,
+  destination: plannedDestination,
+  stops: plannedStops,
+  routes: plannedRoutes,
   activeRouteId,
   onSelectRoute,
   traffic,
@@ -332,9 +341,15 @@ export default function RouteMap({
   overlayReserve,
   weatherFocus,
   onClearWeather,
+  trafficPreview,
 }: Props) {
   const [showTrafficTiles, setShowTrafficTiles] = useState(false);
   const [fitRequest, setFitRequest] = useState(0);
+  const country = trafficPreview?.country ?? plannerCountry;
+  const origin: LatLng | null | undefined = trafficPreview?.origin ?? plannedOrigin;
+  const destination: LatLng | null | undefined = trafficPreview?.destination ?? plannedDestination;
+  const stops = trafficPreview ? NO_STOPS : plannedStops;
+  const routes = trafficPreview ? NO_ROUTES : plannedRoutes;
   const weather = weatherFocus?.card;
   // Off where the country has no live traffic, and where this server has no
   // traffic key: the overlay would only load blank tiles.
@@ -456,6 +471,14 @@ export default function RouteMap({
             duration={choreographed && routeChanged ? 550 : 750}
           />
         )}
+        {trafficPreview && ROUTE_STROKES.flatMap((stroke) => trafficPreview.segments.map(({ coords, congestionLevel }, index) => (
+          <RouteStroke
+            key={`${stroke.layer}-${index}`}
+            positions={coords}
+            stroke={stroke}
+            trafficColor={TRAFFIC_LEVEL_COLORS[congestionLevel]}
+          />
+        )))}
 
         {origin && destination && <PlaceWeatherMarker
           key={`origin-${country}-${origin.lat}-${origin.lng}`}
@@ -518,6 +541,7 @@ export default function RouteMap({
           routes={routes}
           fitRequest={fitRequest}
           reserve={overlayReserve}
+          trafficPreview={trafficPreview}
         />}
 
         {/* Under the zoom buttons. Once the user pans or zooms away there was
@@ -545,8 +569,8 @@ export default function RouteMap({
         </MapControl>}
       </MapContainer>
 
-      {hasTrip && (routeTraffic || (trafficAvailable && showTrafficTiles && trafficLoading)) && (
-        <TrafficLegend traffic={traffic} loading={trafficLoading} />
+      {hasTrip && (trafficPreview || routeTraffic || (trafficAvailable && showTrafficTiles && trafficLoading)) && (
+        <TrafficLegend traffic={trafficPreview ? null : traffic} loading={!trafficPreview && trafficLoading} />
       )}
     </div>
   );

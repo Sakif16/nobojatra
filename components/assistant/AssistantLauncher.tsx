@@ -1,7 +1,7 @@
 "use client";
 
 import { Dialog } from "@base-ui/react/dialog";
-import { ArrowLeft, History, Loader2, Plus, Route, Send, Square, X } from "lucide-react";
+import { ArrowLeft, History, Loader2, MapPin, Plus, Route, Send, Square, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -18,6 +18,7 @@ import {
   type ResolvedPlace,
   type StoredMessage,
   type Suggestion,
+  type TrafficRouteCard,
   type TripCard,
 } from "@/lib/assistant/types";
 import type { CountryCode } from "@/lib/country-config";
@@ -96,7 +97,7 @@ function toEntries(messages: StoredMessage[]): Entry[] {
   return messages.flatMap((message): Entry[] => {
     if (message.role === "user") return [{ id: nextId++, kind: "user", text: message.text }];
     const cards: Entry[] = message.cards.map((card) => ({ id: nextId++, kind: "card", card, pricedAt: message.createdAt }));
-    const shownAsQuestion = message.cards.some((card) => card.kind === "question" && card.question === message.text);
+    const shownAsQuestion = message.cards.some((card) => (card.kind === "question" || card.kind === "place-choice") && card.question === message.text);
     const text: Entry[] = message.text && !shownAsQuestion
       ? [message.error ? { id: nextId++, kind: "error", text: message.text } : { id: nextId++, kind: "assistant", text: message.text }]
       : [];
@@ -132,7 +133,7 @@ function AssistantPanel({ country, open, setOpen, voiceAvailable }: {
 }) {
   const router = useRouter();
   const pathname = usePathname();
-  const { setTripFocus, setWeatherFocus } = useAssistantPlanner();
+  const { setTripFocus, setWeatherFocus, setTrafficFocus } = useAssistantPlanner();
   const [view, setView] = useState<"chat" | "list">("chat");
   const [chatId, setChatId] = useState<string | null>(null);
   const [entries, setEntries] = useState<Entry[]>([]);
@@ -159,14 +160,22 @@ function AssistantPanel({ country, open, setOpen, voiceAvailable }: {
   const showVoice = voiceAvailable && open && view === "chat" && !busy && !loading && !loadError;
 
   function showPlannerWeather(card: MappedWeather) {
+    setTrafficFocus(null);
     setWeatherFocus((previous) => ({ card, revision: (previous?.revision ?? 0) + 1 }));
   }
 
   function showPlannerTrip(tripHistoryId: string, routeId: string, preview: TripCard | null) {
+    setTrafficFocus(null);
     setTripFocus((previous) => ({ tripHistoryId, routeId, preview, revision: (previous?.revision ?? 0) + 1 }));
   }
 
-  function openPlannerWeather() {
+  function openTrafficRoute(card: TrafficRouteCard) {
+    setWeatherFocus(null);
+    setTrafficFocus({ ...card });
+    openPlannerMap();
+  }
+
+  function openPlannerMap() {
     setOpen(false);
     if (pathname === "/") {
       requestAnimationFrame(() => document.getElementById("planner-map")?.scrollIntoView({ block: "start" }));
@@ -363,6 +372,7 @@ function AssistantPanel({ country, open, setOpen, voiceAvailable }: {
       let question: string | undefined;
       let mapRoute: Extract<AssistantEvent, { type: "open-map" }> | undefined;
       let weather: MappedWeather | undefined;
+      let trafficRoute: TrafficRouteCard | undefined;
       const trips: TripCard[] = [];
       for await (const event of readEvents(response)) {
         if (abortRef.current !== controller) break;
@@ -382,8 +392,9 @@ function AssistantPanel({ country, open, setOpen, voiceAvailable }: {
         } else if (event.type === "reset") {
           dropStreaming();
         } else if (event.type === "card") {
-          if (event.card.kind === "question") question = event.card.question;
+          if (event.card.kind === "question" || event.card.kind === "place-choice") question = event.card.question;
           if (event.card.kind === "weather" && event.card.map) weather = { ...event.card, map: event.card.map };
+          if (event.card.kind === "traffic-route") trafficRoute = event.card;
           if (event.card.kind === "trip") trips.push(event.card);
           if (event.card.kind === "saved-plan") window.dispatchEvent(new Event("notifications:refresh"));
           setEntries((current) => [...current, { id: nextId++, kind: "card", card: event.card, pricedAt: null }]);
@@ -412,9 +423,11 @@ function AssistantPanel({ country, open, setOpen, voiceAvailable }: {
           setOpen(false);
           const query = new URLSearchParams({ tripHistoryId, routeId, showFares: "1" });
           router.push(`/?${query}#planner-map`);
+        } else if (trafficRoute) {
+          openTrafficRoute(trafficRoute);
         } else if (weather) {
           showPlannerWeather(weather);
-          openPlannerWeather();
+          openPlannerMap();
         }
       }
     } catch (error) {
@@ -539,7 +552,7 @@ function AssistantPanel({ country, open, setOpen, voiceAvailable }: {
                   return <p key={entry.id} role={entry.text === "Stopped." ? undefined : "alert"} className={cn("rounded-xl px-3 py-2 text-sm", entry.text === "Stopped." ? "bg-muted text-muted-foreground" : "bg-destructive/10 text-destructive")}>{entry.text}</p>;
                 }
                 if (entry.card.kind === "place-choice") {
-                  return <PlaceChoice key={entry.id} card={entry.card} onPick={pickPlace} disabled={busy} />;
+                  return <PlaceChoice key={entry.id} card={entry.card} onPick={pickPlace} onWrite={() => inputRef.current?.focus()} disabled={busy || (entry.card.question !== undefined && entry.id !== entries.at(-1)?.id)} />;
                 }
                 if (entry.card.kind === "account-details") {
                   return <AccountDetails key={entry.id} card={entry.card} />;
@@ -548,8 +561,14 @@ function AssistantPanel({ country, open, setOpen, voiceAvailable }: {
                   const { map, ...card } = entry.card;
                   return <AssistantWeatherCard key={entry.id} card={entry.card} onShowOnMap={map ? () => {
                     showPlannerWeather({ ...card, map });
-                    openPlannerWeather();
+                    openPlannerMap();
                   } : undefined} />;
+                }
+                if (entry.card.kind === "traffic-route") {
+                  const card = entry.card;
+                  return <button key={entry.id} type="button" onClick={() => openTrafficRoute(card)} className={cn(buttonVariants({ variant: "outline" }), "min-h-11 self-start")}>
+                    <MapPin aria-hidden="true" /> Show traffic route
+                  </button>;
                 }
                 if (entry.card.kind === "question") {
                   return (
@@ -649,7 +668,7 @@ function AssistantPanel({ country, open, setOpen, voiceAvailable }: {
                 </button>
               )}
             </div>
-            <p className="mt-2 text-[10px] text-muted-foreground">Chats are saved for 30 days. Ollama Cloud processes messages.{voiceAvailable && " Groq transcribes recordings."} Fares are estimates.</p>
+            <p className="mt-2 text-[10px] text-muted-foreground">Chats are saved for 30 days. {voiceAvailable ? "Ollama Cloud or Groq processes messages. Groq transcribes recordings." : "Ollama Cloud processes messages."} Fares are estimates.</p>
           </form>
         </Dialog.Popup>
       </Dialog.Portal>

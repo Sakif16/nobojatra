@@ -63,8 +63,8 @@ export async function POST(req: Request) {
 
   const stops = body.stops ?? [];
 
-  // Every point after the first is one provider call. The planner never sends
-  // more than a sampled route's worth, so anything longer is not the planner.
+  // The planner sends one sampled route, with the same limit used to draw
+  // congestion segments on the map.
   if (stops.length > MAX_TRAFFIC_STOPS) {
     return NextResponse.json(
       {

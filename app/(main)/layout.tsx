@@ -34,8 +34,7 @@ export default async function MainLayout({
           <Navbar />
           {children}
           <Footer />
-          {/* The trip assistant's chat button, on every signed-in page. It
-              renders nothing when OLLAMA_API_KEY is not set. */}
+          {/* The trip assistant shows on signed-in pages when a chat provider is configured. */}
           {session && <AssistantLauncher />}
         </AssistantPlannerProvider>
       </FeatureProvider>

@@ -39,6 +39,7 @@ test("copied placeholders and whitespace never enable optional features", () => 
     }), { liveTraffic: false, weather: false, passwordResetEmail: false, googleSignIn: false, assistant: false, assistantVoice: false });
   }
   assert.equal(env.checkEnvironment(valid).unavailable.length, 8);
+  assert.equal(env.getServerFeatures({ GROQ_API_KEY: "groq-key" }).assistant, true);
   assert.deepEqual(env.getServerFeatures({
     TOMTOM_API_KEY: "traffic-key", OPENWEATHER_API_KEY: "weather-key", MAILJET_API_KEY: "email-key", MAILJET_SECRET_KEY: "email-secret", MAIL_FROM: "NoboJatra <hi@example.com>",
     GOOGLE_CLIENT_ID: "google-id", GOOGLE_CLIENT_SECRET: "google-secret", OLLAMA_API_KEY: "ollama-key", GROQ_API_KEY: "groq-key",

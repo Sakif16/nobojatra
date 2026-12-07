@@ -16,7 +16,7 @@ import type { OllamaTool, ToolCall } from "@/lib/assistant/ollama";
 import { AssistantStopped } from "@/lib/assistant/ollama";
 import type { InformationSources } from "@/lib/assistant/information-data";
 import { INFORMATION_TOOLS, runInformationTool } from "@/lib/assistant/information-tools";
-import { ASK_QUESTION_TOOL, askQuestion } from "@/lib/assistant/questions";
+import { ASK_QUESTION_TOOL, askPlaceQuestion, askQuestion } from "@/lib/assistant/questions";
 import { compareTripRoutes, TRIP_DECISIONS, type FareOption, type FaresBody } from "@/lib/assistant/trip-comparison";
 import { findLowest, findMostComfortable } from "@/lib/ranking-core";
 import type {
@@ -69,8 +69,8 @@ export type ToolContext = {
   signal?: AbortSignal;
 };
 
-/** `stop` supplies a fixed reply. `cardOnly` can end a standalone lookup with its card. */
-export type ToolOutcome = { content: string; stop?: { reply: string }; cardOnly?: boolean };
+/** `stop` always ends the turn. `standaloneReply` ends a single-tool lookup. */
+export type ToolOutcome = { content: string; stop?: { reply: string }; standaloneReply?: string };
 
 const PREFERENCES: RidePreference[] = ["best", "cheapest", "comfort", "seats"];
 const MAX_PLACE_CHARS = 120;
@@ -527,10 +527,11 @@ async function planTrip(args: Record<string, unknown> | null, context: ToolConte
     if (result.status === "error") return errorOutcome(result.message);
     if (result.status === "none") return errorOutcome(`No place called "${query}" was found in ${area}.`);
     if (result.status === "choice") {
-      context.emit({ type: "card", card: { kind: "place-choice", role, query, options: result.options } });
+      const question = `Which "${query}" do you mean?`;
+      context.emit({ type: "card", card: { kind: "place-choice", question, role, query, options: result.options } });
       return {
         content: json({ status: "needs_user_choice", place: query }),
-        stop: { reply: `Which "${query}" do you mean? Pick one below.` },
+        stop: { reply: question },
       };
     }
     if (result.guessed) guessedPlaces.push({ query, chosen: result.place, alternatives: result.alternatives });
@@ -605,6 +606,10 @@ async function getFares(args: Record<string, unknown> | null, context: ToolConte
 
 export async function runTool(call: ToolCall, context: ToolContext): Promise<ToolOutcome> {
   if (call.name === ASK_QUESTION_TOOL.function.name) {
+    if (call.arguments?.place_area !== undefined) {
+      return await askPlaceQuestion(context, call.arguments)
+        ?? errorOutcome("Provide the question, named area, and trip location role in ask_question.");
+    }
     return askQuestion(context, call.arguments?.question, call.arguments?.options)
       ?? errorOutcome("Provide one short question with at least two distinct answers, or ask the user to type the missing detail.");
   }

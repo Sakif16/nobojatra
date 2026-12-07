@@ -26,7 +26,8 @@ export function createInformationSources(account: Account, signal: AbortSignal) 
     timedForecast: fetchForecastForPoint,
     periodForecast: fetchForecastForPeriod,
     roadTraffic: (point: { lat: number; lng: number }, country: CountryCode) => getRoadTraffic(point, country, signal),
-    routeTraffic: getTrafficForTrip,
+    routeTraffic: (points: Parameters<typeof getTrafficForTrip>[0], departure: DepartureOptions, country: CountryCode) =>
+      getTrafficForTrip(points, departure, country, true),
     async tripConditions(tripId: string, routeId: string, conditions: Conditions, departure?: DepartureOptions) {
       const loaded = await loadFareTripContext(account.id, tripId, routeId);
       if (!loaded.ok) return null;
@@ -35,7 +36,7 @@ export function createInformationSources(account: Account, signal: AbortSignal) 
         conditions === "traffic" || !context.routeMidpoint ? null : getFareTripWeather(context),
         conditions === "weather" ? null : getFareTripTraffic(context),
       ]);
-      return { weather: weather?.weather ?? null, traffic: traffic?.traffic ?? null };
+      return { weather: weather?.weather ?? null, traffic: traffic?.traffic ?? null, routeCoords: context.routeCoords };
     },
   };
 }

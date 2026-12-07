@@ -19,6 +19,7 @@ type Props = {
   trafficError?: string | null;
   /** Whether live traffic exists for this country on this server at all. */
   liveTrafficAvailable: boolean;
+  onRetryTraffic?: () => void;
   departure: string | null;
   accessNote?: string;
   canViewFares: boolean;
@@ -26,7 +27,7 @@ type Props = {
   farePreview?: React.ReactNode;
 };
 
-export default function RouteDetailCard({ route, origin, destination, passengers, traffic, trafficLoading, trafficError, liveTrafficAvailable, departure, accessNote, canViewFares, onViewFares, farePreview }: Props) {
+export default function RouteDetailCard({ route, origin, destination, passengers, traffic, trafficLoading, trafficError, liveTrafficAvailable, onRetryTraffic, departure, accessNote, canViewFares, onViewFares, farePreview }: Props) {
   // "Unavailable" is kept for a lookup that failed. Where there is no live
   // traffic to look up (Bangladesh, or no traffic key), it read as a failure.
   const trafficLabel = trafficLoading
@@ -50,6 +51,11 @@ export default function RouteDetailCard({ route, origin, destination, passengers
       <div className="mt-3 flex flex-wrap gap-1.5">
         {facts.map((fact) => <Chip label key={fact} className="min-h-0 border-border bg-background/50 px-2.5 py-1 font-normal">{fact}</Chip>)}
       </div>
+      {liveTrafficAvailable && trafficError && !trafficLoading && onRetryTraffic && (
+        <button type="button" onClick={onRetryTraffic} className={cn(buttonVariants({ variant: "link" }), "min-h-11 px-0")}>
+          Retry traffic
+        </button>
+      )}
       {departure && <p className="mt-3 text-xs text-muted-foreground">Departing {departure}</p>}
       {accessNote && <p className="mt-2 text-xs text-muted-foreground">{accessNote}</p>}
       {farePreview}

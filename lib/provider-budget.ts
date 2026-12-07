@@ -39,6 +39,7 @@ export const PROVIDER_DAILY_BUDGETS = {
   ollama: 400,
   // Voice clips run for at most 30 seconds each.
   groq: 200,
+  groq_chat: 100,
 } as const;
 
 export type Provider = keyof typeof PROVIDER_DAILY_BUDGETS;

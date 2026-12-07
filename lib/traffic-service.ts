@@ -15,19 +15,20 @@ import {
 } from "@/lib/provider-budget";
 import { getLocalClock, parseInstant } from "@/lib/trip-time";
 import { resolveTripTimeZone } from "@/lib/trip-time-zone";
-import { TRAFFIC_TTL_MS } from "@/lib/routing";
+import { limitRoutePoints, TRAFFIC_TTL_MS } from "@/lib/routing";
 import { createTtlCache } from "@/lib/ttl-cache";
 
-// The fields of TomTom's calculateRoute response that this module reads.
-// Everything is optional because the response is checked before use.
+type TomTomRouteSummary = {
+  lengthInMeters?: number;
+  travelTimeInSeconds?: number;
+  noTrafficTravelTimeInSeconds?: number;
+  trafficDelayInSeconds?: number;
+};
+
 type TomTomRouteResponse = {
   routes?: Array<{
-    summary?: {
-      lengthInMeters?: number;
-      travelTimeInSeconds?: number;
-      noTrafficTravelTimeInSeconds?: number;
-      trafficDelayInSeconds?: number;
-    };
+    summary?: TomTomRouteSummary;
+    legs?: Array<{ summary?: TomTomRouteSummary; points?: Array<{ latitude: number; longitude: number }> }>;
   }>;
 };
 
@@ -64,6 +65,7 @@ export type DepartureOptions =
     };
 
 export type TrafficLegResult = {
+  coords?: [number, number][];
   legIndex: number;
 
   from: TrafficPoint;
@@ -390,291 +392,110 @@ function getFriendlyTomTomMessage(
   return "Unable to fetch live traffic for this route.";
 }
 
-/**
- * Fetches live traffic information for every
- * consecutive pair of route points.
- *
- * Example:
- *
- * A -> B -> C -> D
- *
- * Requests:
- *
- * A -> B
- * B -> C
- * C -> D
- */
+/** One TomTom route request returns a separate summary for each sampled leg. */
 export async function fetchLiveTrafficForLegs(
   points: TrafficPoint[],
-  departure: DepartureOptions
+  departure: DepartureOptions,
+  includeGeometry = false,
 ): Promise<TrafficLegResult[]> {
   if (points.length < 2) {
     throw new TrafficServiceError(
       "At least an origin and destination are required.",
       400,
-      "A route needs at least two points."
+      "A route needs at least two points.",
     );
   }
 
   const apiKey = getTomTomApiKey();
-
   if (!apiKey) {
-    throw new TrafficServiceError(
-      "TOMTOM_API_KEY is not set.",
-      500,
-      "Traffic service is not configured."
-    );
+    throw new TrafficServiceError("TOMTOM_API_KEY is not set.", 500, "Traffic service is not configured.");
   }
 
-  const departureDate =
-    getDepartureDate(departure);
+  const locations = points.map(({ lat, lng }) => `${lat},${lng}`).join(":");
+  const url = new URL(`${TOMTOM_ROUTING_URL}/${locations}/json`);
+  url.search = new URLSearchParams({
+    key: apiKey,
+    traffic: "true",
+    computeTravelTimeFor: "all",
+    routeType: "fastest",
+    travelMode: "car",
+    routeRepresentation: includeGeometry ? "polyline" : "summaryOnly",
+    departAt: departure.mode === "now" ? "now" : getDepartureDate(departure).toISOString(),
+  }).toString();
 
-  /*
-   * One provider call per leg. The whole trip is counted before the first
-   * call, so a trip is either read in full or not started.
-   */
   try {
-    await spendProviderBudget(
-      "tomtom_routing",
-      points.length - 1
-    );
+    await spendProviderBudget("tomtom_routing");
   } catch (error) {
     if (!(error instanceof ProviderBudgetError)) throw error;
+    throw new TrafficServiceError(error.message, 429, budgetReachedMessage("live traffic"));
+  }
 
+  let response: Response;
+  try {
+    response = await fetch(url.toString(), {
+      method: "GET",
+      signal: AbortSignal.timeout(TOMTOM_TIMEOUT_MS),
+      cache: "no-store",
+    });
+  } catch (error) {
+    console.error("TomTom Calculate Route request failed:", error);
     throw new TrafficServiceError(
-      error.message,
-      429,
-      budgetReachedMessage("live traffic")
+      error instanceof Error ? `Unable to contact TomTom: ${error.message}` : "Unable to contact TomTom.",
+      502,
+      "Unable to reach the traffic service.",
     );
   }
 
-  const legs: TrafficLegResult[] = [];
-
-  /*
-   * Process each consecutive pair of points.
-   */
-  for (
-    let legIndex = 0;
-    legIndex < points.length - 1;
-    legIndex++
-  ) {
-    const from = points[legIndex];
-
-    const to = points[legIndex + 1];
-
-    /*
-     * Build TomTom Calculate Route URL.
-     *
-     * Example:
-     *
-     * https://api.tomtom.com/routing/1/calculateRoute/
-     * 23.8103,90.4125:23.7806,90.4070/json
-     */
-    const url =
-      `${TOMTOM_ROUTING_URL}/` +
-      `${from.lat},${from.lng}:` +
-      `${to.lat},${to.lng}/json` +
-      `?traffic=true` +
-      `&computeTravelTimeFor=all` +
-      `&routeType=fastest` +
-      `&travelMode=car` +
-      `&departAt=${encodeURIComponent(
-        departureDate.toISOString()
-      )}` +
-      `&key=${encodeURIComponent(apiKey)}`;
-
-    let response: Response;
-
-    try {
-      response = await fetch(url, {
-        method: "GET",
-
-        signal: AbortSignal.timeout(
-          TOMTOM_TIMEOUT_MS
-        ),
-
-        cache: "no-store",
-      });
-    } catch (error) {
-      console.error(
-        "TomTom Calculate Route request failed:",
-        error
-      );
-
-      throw new TrafficServiceError(
-        error instanceof Error
-          ? `Unable to contact TomTom: ${error.message}`
-          : "Unable to contact TomTom.",
-
-        502,
-
-        "Unable to reach the traffic service."
-      );
-    }
-
-    /*
-     * Handle HTTP errors.
-     */
-    if (!response.ok) {
-      const details =
-        await response.text().catch(
-          () => ""
-        );
-
-      console.error(
-        "TomTom Routing API Error:",
-        {
-          status: response.status,
-
-          details,
-
-          legIndex,
-
-          from,
-
-          to,
-        }
-      );
-
-      throw new TrafficServiceError(
-        `TomTom Routing API returned ${response.status}: ${details}`,
-
-        response.status,
-
-        getFriendlyTomTomMessage(
-          response.status
-        )
-      );
-    }
-
-    /*
-     * Parse JSON response.
-     */
-    let data: TomTomRouteResponse;
-
-    try {
-      data = await response.json();
-    } catch (error) {
-      console.error(
-        "TomTom response JSON parse failed:",
-        error
-      );
-
-      throw new TrafficServiceError(
-        "TomTom response was not valid JSON.",
-
-        502,
-
-        "Traffic service returned an invalid response."
-      );
-    }
-
-    /*
-     * Get the first route returned by TomTom.
-     */
-    const summary =
-      data?.routes?.[0]?.summary;
-
-    if (!summary) {
-      console.error(
-        "TomTom route summary missing:",
-        {
-          legIndex,
-
-          from,
-
-          to,
-
-          response: data,
-        }
-      );
-
-      throw new TrafficServiceError(
-        "TomTom route summary missing.",
-
-        502,
-
-        "Traffic service returned an invalid route response."
-      );
-    }
-
-    /*
-     * Distance.
-     */
-    const distanceMeters =
-      Number(summary.lengthInMeters) || 0;
-
-    /*
-     * TomTom's best-estimate travel time.
-     *
-     * According to TomTom, travelTimeInSeconds
-     * includes traffic delay.
-     */
-    const durationInTrafficSec =
-      Number(
-        summary.travelTimeInSeconds
-      ) || 0;
-
-    /*
-     * TomTom gives us the no-traffic travel time
-     * when computeTravelTimeFor=all is used.
-     *
-     * This is our baseline/free-flow duration.
-     */
-    const baselineDurationSec =
-      Number(
-        summary.noTrafficTravelTimeInSeconds
-      ) ||
-      Math.max(
-        0,
-
-        durationInTrafficSec -
-          (Number(
-            summary.trafficDelayInSeconds
-          ) || 0)
-      );
-
-    /*
-     * Calculate congestion.
-     */
-    const congestionIndexPercent =
-      calculateCongestionIndex(
-        durationInTrafficSec,
-
-        baselineDurationSec
-      );
-
-    /*
-     * Convert percentage into a level.
-     */
-    const congestionLevel =
-      getCongestionLevel(
-        congestionIndexPercent
-      );
-
-    /*
-     * Store the leg result.
-     */
-    legs.push({
-      legIndex,
-
-      from,
-
-      to,
-
-      distanceMeters,
-
-      durationInTrafficSec,
-
-      baselineDurationSec,
-
-      congestionIndexPercent,
-
-      congestionLevel,
-    });
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    console.error("TomTom Routing API Error:", response.status);
+    throw new TrafficServiceError(
+      `TomTom Routing API returned ${response.status}.`,
+      response.status,
+      getFriendlyTomTomMessage(response.status),
+    );
   }
 
-  return legs;
+  let data: TomTomRouteResponse;
+  try {
+    data = await response.json();
+  } catch {
+    throw new TrafficServiceError("TomTom response was not valid JSON.", 502, "Traffic service returned an invalid response.");
+  }
+
+  const route = data?.routes?.[0];
+  const summaries = Array.isArray(route?.legs)
+    ? route.legs.map((leg) => leg?.summary)
+    : [route?.summary];
+  if (summaries.length !== points.length - 1) {
+    throw new TrafficServiceError("TomTom returned a different number of legs.", 502, "Traffic service returned an invalid route response.");
+  }
+
+  return summaries.map((summary, legIndex) => {
+    const durationInTrafficSec = summary?.travelTimeInSeconds;
+    if (!summary || typeof durationInTrafficSec !== "number" || !Number.isFinite(durationInTrafficSec)) {
+      throw new TrafficServiceError("TomTom route leg summary is missing.", 502, "Traffic service returned an invalid route response.");
+    }
+    const baselineDurationSec = summary.noTrafficTravelTimeInSeconds
+      ?? Math.max(0, durationInTrafficSec - (summary.trafficDelayInSeconds ?? 0));
+    const congestionIndexPercent = calculateCongestionIndex(durationInTrafficSec, baselineDurationSec);
+    const geometry = includeGeometry ? route?.legs?.[legIndex]?.points : undefined;
+    const coords = Array.isArray(geometry) && geometry.every((point) =>
+      point && Number.isFinite(point.latitude) && Math.abs(point.latitude) <= 90
+      && Number.isFinite(point.longitude) && Math.abs(point.longitude) <= 180
+    ) ? limitRoutePoints(geometry.map(({ latitude, longitude }) => [latitude, longitude]), 1800) : undefined;
+    return {
+      legIndex,
+      from: points[legIndex],
+      to: points[legIndex + 1],
+      distanceMeters: summary.lengthInMeters ?? 0,
+      durationInTrafficSec,
+      baselineDurationSec,
+      congestionIndexPercent,
+      congestionLevel: getCongestionLevel(congestionIndexPercent),
+      ...(coords && coords.length >= 2 ? { coords } : {}),
+    };
+  });
 }
 
 /**
@@ -683,7 +504,8 @@ export async function fetchLiveTrafficForLegs(
 export async function getTrafficForTrip(
   points: TrafficPoint[],
   departure: DepartureOptions,
-  country: CountryCode
+  country: CountryCode,
+  includeGeometry = false,
 ): Promise<TripTrafficResult> {
   /*
    * No provider call where there is nothing live to read. TomTom would answer
@@ -703,6 +525,7 @@ export async function getTrafficForTrip(
     country,
     departure.mode === "scheduled" ? departureDate.toISOString() : "now",
     points.map(({ lat, lng }) => [lat, lng]),
+    includeGeometry,
   ]);
   const cached = trafficCache.readings.get(key);
   if (cached) return cached;
@@ -710,7 +533,7 @@ export async function getTrafficForTrip(
   const pending = trafficCache.pending.get(key);
   if (pending) return pending;
 
-  const lookup = readTripTraffic(points, departure, country, departureDate)
+  const lookup = readTripTraffic(points, departure, country, departureDate, includeGeometry)
     .then((reading) => {
       trafficCache.readings.set(key, reading, reading.checkedAt);
       return reading;
@@ -725,6 +548,7 @@ async function readTripTraffic(
   departure: DepartureOptions,
   country: CountryCode,
   departureDate: Date,
+  includeGeometry: boolean,
 ): Promise<TripTrafficResult> {
   /*
    * Peak hours are judged on the clock where the trip starts.
@@ -740,7 +564,8 @@ async function readTripTraffic(
   const legs =
     await fetchLiveTrafficForLegs(
       points,
-      departure
+      departure,
+      includeGeometry,
     );
 
   /*
