@@ -19,9 +19,11 @@ import { INFORMATION_TOOLS, runInformationTool } from "@/lib/assistant/informati
 import { ASK_QUESTION_TOOL, askPlaceQuestion, askQuestion } from "@/lib/assistant/questions";
 import { compareTripRoutes, TRIP_DECISIONS, type FareOption, type FaresBody } from "@/lib/assistant/trip-comparison";
 import { findLowest, findMostComfortable } from "@/lib/ranking-core";
+import { DECISION_PARAM, LOCAL_TIME, PLAN_PARAMETERS, PREFERENCES, readPreference, validatePlanArgs } from "@/lib/assistant/plan-arguments";
 import type {
   AssistantEvent,
   CurrentTrip,
+  PlanArgs,
   ResolvedPlace,
   RidePreference,
   RideSummary,
@@ -72,37 +74,20 @@ export type ToolContext = {
 /** `stop` always ends the turn. `standaloneReply` ends a single-tool lookup. */
 export type ToolOutcome = { content: string; stop?: { reply: string }; standaloneReply?: string };
 
-const PREFERENCES: RidePreference[] = ["best", "cheapest", "comfort", "seats"];
-const MAX_PLACE_CHARS = 120;
-const MAX_STOPS = 6;
-const LOCAL_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
 const SHOWN_RIDES = 3;
-
-const DECISION_PARAM = {
-  type: "string",
-  enum: TRIP_DECISIONS,
-  description: "Recommendation goal: lowest estimated fare (budget), highest vehicle comfort rating (comfort), quickest route (fastest), least distance (shortest), the user's profile priority (priority), or compare all of those (overview).",
-};
 
 export const TOOL_DEFINITIONS: OllamaTool[] = [
   {
     type: "function",
     function: {
       name: "plan_trip",
-      description:
-        "Use for planning a car trip or pricing a new itinerary in the user's country once you know its origin and destination. It records the search in History. For a traffic-only question, use get_traffic. Pass place names as the user said them.",
+      description: "Plan or price a new car itinerary in the planner country. Use the user's place names. Records the search in History.",
       parameters: {
-        type: "object",
+        ...PLAN_PARAMETERS,
         properties: {
-          origin: { type: "string", description: "Where the trip starts." },
-          destination: { type: "string", description: "Where the trip ends." },
-          stops: { type: "array", items: { type: "string" }, description: "Stops on the way, in order. At most 6." },
-          passengers: { type: "integer", minimum: 1, maximum: 8, description: "Number of passengers. Omit to use the user's default." },
-          leave_at: { type: "string", description: "\"now\", or a local departure time as YYYY-MM-DDTHH:mm in the trip's country, up to 5 days ahead." },
-          preference: { type: "string", enum: PREFERENCES, description: "How to order rides: best (overall ranking), cheapest, comfort, or seats." },
-          decision: DECISION_PARAM,
+          ...PLAN_PARAMETERS.properties,
+          presentation: { type: "string", enum: ["overview", "answer"], description: "Overview for a simple trip preview. Answer for advice or multiple tasks." },
         },
-        required: ["origin", "destination"],
       },
     },
   },
@@ -110,7 +95,7 @@ export const TOOL_DEFINITIONS: OllamaTool[] = [
     type: "function",
     function: {
       name: "show_route_on_map",
-      description: "Open the existing trip on the planner map when asked. For a new itinerary, plan_trip opens the planner automatically.",
+      description: "Open an existing trip on the planner map.",
       parameters: {
         type: "object",
         properties: { route_number: { type: "integer", minimum: 1, description: "Requested alternative. Omit to open the current route." } },
@@ -136,7 +121,7 @@ export const TOOL_DEFINITIONS: OllamaTool[] = [
     type: "function",
     function: {
       name: "compare_trip",
-      description: "Recommend or compare options for the trip already planned in this chat. Checks fares on all route alternatives, eligible ride comfort, estimated time with traffic where comparable, and distance. Use for 'which is cheaper, more comfortable, faster, shorter or best for me?' without creating another trip.",
+      description: "Compare or recommend routes and rides for the current trip by fare, comfort, time, distance, or user priority.",
       parameters: { type: "object", properties: { decision: DECISION_PARAM } },
     },
   },
@@ -190,58 +175,6 @@ export function formatLeaveAt(leaveAt: string) {
   return new Intl.DateTimeFormat("en-GB", {
     weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true, timeZone: "UTC",
   }).format(new Date(Date.UTC(year, month - 1, day, hour, minute)));
-}
-
-type PlanArgs = {
-  origin: string;
-  destination: string;
-  stops: string[];
-  passengers: number | null;
-  leaveAt: string;
-  preference: RidePreference;
-  decision?: TripDecision;
-};
-
-function text(value: unknown) {
-  return typeof value === "string" ? value.trim() : "";
-}
-
-function readPreference(value: unknown): RidePreference {
-  return PREFERENCES.includes(value as RidePreference) ? (value as RidePreference) : "best";
-}
-
-export function validatePlanArgs(args: Record<string, unknown> | null): { ok: true; value: PlanArgs } | { ok: false; message: string } {
-  if (!args) return { ok: false, message: "plan_trip needs a JSON object of arguments." };
-
-  const origin = text(args.origin);
-  const destination = text(args.destination);
-  if (!origin) return { ok: false, message: "origin is required." };
-  if (!destination) return { ok: false, message: "destination is required." };
-  if (origin.length > MAX_PLACE_CHARS || destination.length > MAX_PLACE_CHARS) {
-    return { ok: false, message: "A place name is too long." };
-  }
-
-  const stops = Array.isArray(args.stops) ? args.stops.map(text).filter(Boolean) : [];
-  if (stops.length > MAX_STOPS) return { ok: false, message: `At most ${MAX_STOPS} stops.` };
-  if (stops.some((stop) => stop.length > MAX_PLACE_CHARS)) return { ok: false, message: "A stop name is too long." };
-
-  let passengers: number | null = null;
-  if (args.passengers !== undefined && args.passengers !== null) {
-    const count = Number(args.passengers);
-    if (!Number.isInteger(count) || count < 1 || count > 8) {
-      return { ok: false, message: "passengers must be a whole number from 1 to 8." };
-    }
-    passengers = count;
-  }
-
-  const leaveAt = text(args.leave_at) || "now";
-  if (leaveAt !== "now" && !LOCAL_TIME.test(leaveAt)) {
-    return { ok: false, message: "leave_at must be \"now\" or YYYY-MM-DDTHH:mm." };
-  }
-
-  const decision = TRIP_DECISIONS.find((value) => value === args.decision);
-  if (args.decision != null && !decision) return { ok: false, message: "Choose a valid trip decision goal." };
-  return { ok: true, value: { origin, destination, stops, passengers, leaveAt, preference: readPreference(args.preference), decision } };
 }
 
 // ── Fares → card rows ──
@@ -478,10 +411,10 @@ async function compareTrip(context: ToolContext, trip: CurrentTrip, decision: Tr
   }, guessedPlaces, fares[selectedIndex], comparison);
 }
 
-async function planTrip(args: Record<string, unknown> | null, context: ToolContext): Promise<ToolOutcome> {
-  const parsed = validatePlanArgs(args);
-  if (!parsed.ok) return errorOutcome(parsed.message);
-  const plan = parsed.value;
+const plannerOpenedReply = (language: ToolContext["replyLanguage"]) =>
+  language === "bn" ? "প্ল্যানারে যাত্রার পথ দেখিয়েছি।" : "I opened the route in the planner.";
+
+async function planTrip(plan: PlanArgs, context: ToolContext, overview = false): Promise<ToolOutcome> {
   const area = COUNTRY_CONFIG[context.country].serviceAreaName;
 
   context.emit({ type: "status", text: "Finding places…" });
@@ -528,7 +461,7 @@ async function planTrip(args: Record<string, unknown> | null, context: ToolConte
     if (result.status === "none") return errorOutcome(`No place called "${query}" was found in ${area}.`);
     if (result.status === "choice") {
       const question = `Which "${query}" do you mean?`;
-      context.emit({ type: "card", card: { kind: "place-choice", question, role, query, options: result.options } });
+      context.emit({ type: "card", card: { kind: "place-choice", question, role, query, options: result.options, plan } });
       return {
         content: json({ status: "needs_user_choice", place: query }),
         stop: { reply: question },
@@ -586,7 +519,25 @@ async function planTrip(args: Record<string, unknown> | null, context: ToolConte
     : await priceTrip(context, trip, guessedPlaces, true);
   const routeId = context.state.currentTrip?.routeId ?? trip.routeId;
   context.emit({ type: "open-map", tripHistoryId: trip.tripHistoryId, routeId });
-  return priced;
+  return overview && !plan.decision ? { ...priced, standaloneReply: plannerOpenedReply(context.replyLanguage) } : priced;
+}
+
+export async function resumeTripPlan(
+  plan: PlanArgs,
+  choice: { role: "origin" | "destination" | "stop"; query: string; place?: ResolvedPlace; answer?: string },
+  context: ToolContext,
+) {
+  const key = normalizePlaceQuery(choice.query);
+  if (choice.place) remember(context.state, choice.query, choice.place);
+  const answer = choice.answer;
+  const updated = !answer ? plan : choice.role === "stop"
+    ? { ...plan, stops: plan.stops.map((stop) => normalizePlaceQuery(stop) === key ? answer : stop) }
+    : { ...plan, [choice.role]: answer };
+  const outcome = await planTrip(updated, context);
+  if (outcome.stop) return outcome.stop.reply;
+  const { message } = JSON.parse(outcome.content);
+  if (typeof message === "string") return message;
+  return plannerOpenedReply(context.replyLanguage);
 }
 
 async function getFares(args: Record<string, unknown> | null, context: ToolContext): Promise<ToolOutcome> {
@@ -613,7 +564,10 @@ export async function runTool(call: ToolCall, context: ToolContext): Promise<Too
     return askQuestion(context, call.arguments?.question, call.arguments?.options)
       ?? errorOutcome("Provide one short question with at least two distinct answers, or ask the user to type the missing detail.");
   }
-  if (call.name === "plan_trip") return planTrip(call.arguments, context);
+  if (call.name === "plan_trip") {
+    const plan = validatePlanArgs(call.arguments);
+    return plan.ok ? planTrip(plan.value, context, call.arguments?.presentation === "overview") : errorOutcome(plan.message);
+  }
   if (call.name === "show_route_on_map") return showRouteOnMap(context, call.arguments?.route_number);
   if (call.name === "get_fares") return getFares(call.arguments, context);
   if (call.name === "compare_trip") {

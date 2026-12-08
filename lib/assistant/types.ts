@@ -47,6 +47,8 @@ export type AssistantRequest = {
   message: string;
   /** A place the user picked from chips, for the query it answers. */
   pick?: { query: string; place: ResolvedPlace };
+  /** The pending place question that the user chose to answer in the composer. */
+  answerPlace?: string;
   /** A trip from an earlier card in this chat, to work on again (Refresh). */
   focusTrip?: { tripHistoryId: string; routeId: string };
 };
@@ -71,6 +73,16 @@ export type ChatDetail = { id: string; title: string; country: string; updatedAt
 export type RidePreference = "best" | "cheapest" | "comfort" | "seats";
 
 export type TripDecision = "overview" | "budget" | "comfort" | "fastest" | "shortest" | "priority";
+
+export type PlanArgs = {
+  origin: string;
+  destination: string;
+  stops: string[];
+  passengers: number | null;
+  leaveAt: string;
+  preference: RidePreference;
+  decision?: TripDecision;
+};
 
 export type ComparedRide = {
   routeNumber: number;
@@ -131,6 +143,7 @@ export type PlaceChoiceCard = {
   query: string;
   options: ResolvedPlace[];
   trafficRoute?: TrafficRouteQuery;
+  plan?: PlanArgs;
 };
 
 export type TripCard = {

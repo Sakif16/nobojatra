@@ -29,7 +29,7 @@ const LOCAL_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
 const COUNTRY_PARAMETER = {
   type: "string",
   enum: COUNTRY_OPTIONS,
-  description: "Country of the place (BD, US or UK), even if different from the user's planner. Omit only if unclear.",
+  description: "Place country, even when different from the planner.",
 };
 const DAY_PARAMETER = { type: "string", description: 'A local date YYYY-MM-DD, "today", or "tomorrow".' };
 
@@ -38,13 +38,13 @@ export const INFORMATION_TOOLS: OllamaTool[] = [
     type: "function",
     function: {
       name: "get_account",
-      description: "Read the signed-in user's own profile, saved addresses (Home, Work or custom), saved trips, recent route searches, history of saved plans, reminders, or notifications.",
+      description: "Read the user's profile, saved addresses or trips, searches, history, reminders or notifications.",
       parameters: {
         type: "object",
         properties: {
           section: { type: "string", enum: ACCOUNT_SECTIONS },
-          field: { type: "string", enum: PROFILE_FIELDS, description: "For profile only: request the relevant field." },
-          label: { type: "string", description: "For saved_places, the exact label or alias (e.g. Home, Work). For saved_trips, an optional name to match." },
+          field: { type: "string", enum: PROFILE_FIELDS, description: "Profile field." },
+          label: { type: "string", description: "Saved place label or alias, or saved trip name." },
           country: COUNTRY_PARAMETER,
           from: { type: "string", description: "Earliest trip-history date YYYY-MM-DD, inclusive." },
           to: { type: "string", description: "Latest trip-history date YYYY-MM-DD, inclusive." },
@@ -57,17 +57,17 @@ export const INFORMATION_TOOLS: OllamaTool[] = [
     type: "function",
     function: {
       name: "get_scheduled_trips",
-      description: "List the signed-in user's upcoming scheduled trips across countries, or check a particular departure. For an up-to-date weather or traffic question about a scheduled trip, request conditions here.",
+      description: "Find upcoming trips across countries and update the conditions for one departure.",
       parameters: {
         type: "object",
         properties: {
           date: DAY_PARAMETER,
-          departure_time: { type: "string", description: "Optional local departure clock time HH:mm to identify a selected trip." },
-          origin: { type: "string", description: "Optional origin name to match." },
-          destination: { type: "string", description: "Optional destination or stop name to match." },
+          departure_time: { type: "string", description: "Local HH:mm." },
+          origin: { type: "string" },
+          destination: { type: "string", description: "Destination or stop." },
           country: COUNTRY_PARAMETER,
-          next_only: { type: "boolean", description: "Return the earliest matching trip only, when the user asks for their next trip." },
-          conditions: { type: "string", enum: CONDITIONS, description: "Fetch the latest departure weather, traffic or both for one matching trip. Omit when only asking for the trip list or details." },
+          next_only: { type: "boolean", description: "Earliest match only." },
+          conditions: { type: "string", enum: CONDITIONS, description: "Refresh only when asked for conditions." },
         },
       },
     },
@@ -76,20 +76,20 @@ export const INFORMATION_TOOLS: OllamaTool[] = [
     type: "function",
     function: {
       name: "get_weather",
-      description: "Get OpenWeather observations or a forecast for a named place, including saved Home or Work, in Bangladesh, the United States or the United Kingdom. Use one call per place.",
+      description: "Weather at one place or saved address, current or forecast.",
       parameters: {
         type: "object",
         properties: {
-          place: { type: "string", description: "A city, neighborhood, address, landmark or saved-place label. Include a state or region for ambiguous names." },
+          place: { type: "string", description: "Name or address, with region if ambiguous." },
           country: COUNTRY_PARAMETER,
           when: {
             type: "string",
-            description: '"now" for current weather, "today", "tomorrow", YYYY-MM-DD for a day forecast, or YYYY-MM-DDTHH:mm for a specific local time at the place. A relative time such as tomorrowT09:00 also works. Forecasts are available up to five days out.',
+            description: "now, today, tomorrow, local YYYY-MM-DD, YYYY-MM-DDTHH:mm or tomorrowT09:00. Forecasts up to five days.",
           },
           presentation: {
             type: "string",
             enum: ["overview", "answer"],
-            description: 'Use "overview" for a general weather request such as "weather in Gulshan" or "গুলশানের আবহাওয়া". Use "answer" for a specific question, comparison, advice, or request with other tasks.',
+            description: "Overview for a general forecast or current reading. Answer for specific questions, comparisons or combined tasks.",
           },
         },
         required: ["place", "presentation"],
@@ -100,7 +100,7 @@ export const INFORMATION_TOOLS: OllamaTool[] = [
     type: "function",
     function: {
       name: "get_traffic",
-      description: "Read TomTom traffic. With a place, reports current conditions on the road segment nearest that location. With origin and destination, gives a traffic-aware trip estimate without planning or saving a trip. Use current_trip for the selected route from this chat. Live coverage in NoboJatra is US and UK.",
+      description: "TomTom traffic for a place's nearest road, an origin and destination, or the chat's selected route (current_trip).",
       parameters: {
         type: "object",
         properties: {
@@ -112,11 +112,11 @@ export const INFORMATION_TOOLS: OllamaTool[] = [
           presentation: {
             type: "string",
             enum: ["overview", "answer"],
-            description: 'Use "overview" for a standalone traffic update between two places. Use "answer" for advice, comparisons or a request with other tasks.',
+            description: "Overview for one route update. Answer for advice, comparisons or combined tasks.",
           },
           leave_at: {
             type: "string",
-            description: 'For a route: "now" or a departure date and time, YYYY-MM-DDTHH:mm in the origin time zone; tomorrowT09:00 also works. With current_trip, omit this to use the trip’s planned departure.',
+            description: "now, YYYY-MM-DDTHH:mm in origin time or tomorrowT09:00. Omit to keep the current trip departure.",
           },
         },
       },

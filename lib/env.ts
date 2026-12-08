@@ -90,7 +90,7 @@ export const OPTIONAL_VARIABLES: OptionalVariable[] = [
   },
   {
     name: "GROQ_API_KEY",
-    effect: "voice input and the Groq chat fallback are unavailable",
+    effect: "voice input is unavailable; Groq chat requires GROQ_API_KEY_2",
   },
 ];
 
@@ -107,6 +107,13 @@ export function isConfigured(value: string | undefined): boolean {
   const trimmed = value.trim();
 
   return trimmed.length > 0 && !/your_/i.test(trimmed);
+}
+
+export function getGroqChatApiKey(env: Env): string | undefined {
+  const separateKey = env.GROQ_API_KEY_2?.trim();
+  if (isConfigured(separateKey)) return separateKey;
+  const sharedKey = env.GROQ_API_KEY?.trim();
+  return isConfigured(sharedKey) ? sharedKey : undefined;
 }
 
 export type EnvironmentReport = {
@@ -226,7 +233,7 @@ export function getServerFeatures(env: Env): ServerFeatures {
       isConfigured(env.MAILJET_SECRET_KEY) &&
       isConfigured(env.MAIL_FROM),
     googleSignIn: isConfigured(env.GOOGLE_CLIENT_ID) && isConfigured(env.GOOGLE_CLIENT_SECRET),
-    assistant: isConfigured(env.OLLAMA_API_KEY) || isConfigured(env.GROQ_API_KEY),
+    assistant: isConfigured(env.OLLAMA_API_KEY) || Boolean(getGroqChatApiKey(env)),
     assistantVoice: isConfigured(env.GROQ_API_KEY),
   };
 }

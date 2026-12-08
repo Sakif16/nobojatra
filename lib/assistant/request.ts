@@ -57,6 +57,7 @@ export type ReadRequest = {
   conversationId: string | null;
   message: string;
   pick: { query: string; place: ResolvedPlace } | null;
+  answerPlace?: string;
   focusTrip: { tripHistoryId: string; routeId: string } | null;
 };
 
@@ -91,5 +92,8 @@ export function readAssistantRequest(body: Record<string, unknown>): ({ ok: true
     focusTrip = { tripHistoryId: raw.tripHistoryId, routeId: raw.routeId };
   }
 
-  return { ok: true, conversationId, message, pick, focusTrip };
+  if (body.answerPlace !== undefined && (!conversationId || pick || !isText(body.answerPlace, 120) || message.length > 120)) {
+    return { ok: false, message: "Enter a place name for the open question." };
+  }
+  return { ok: true, conversationId, message, pick, focusTrip, ...(typeof body.answerPlace === "string" ? { answerPlace: body.answerPlace } : {}) };
 }
