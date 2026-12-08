@@ -1,5 +1,6 @@
 import type { OllamaTool } from "@/lib/assistant/ollama";
 import { normalizePlaceQuery } from "@/lib/assistant/places";
+import { PLAN_PARAMETERS, validatePlanArgs } from "@/lib/assistant/plan-arguments";
 import type { ToolContext, ToolOutcome } from "@/lib/assistant/tools";
 import type { ResolvedPlace } from "@/lib/assistant/types";
 import { isInsideServiceArea } from "@/lib/trip-input";
@@ -12,19 +13,23 @@ export const ASK_QUESTION_TOOL: OllamaTool = {
   type: "function",
   function: {
     name: "ask_question",
-    description: "Ask one necessary question with clickable answers and wait for the user. For a start, destination or stop in a broad named area, give place_area and place_role so candidate places can be checked on the map.",
+    description: "Ask one necessary question with clickable answers. Include place_area and place_role for a broad trip location.",
     parameters: {
       type: "object",
       properties: {
-        question: { type: "string", maxLength: MAX_QUESTION_CHARS, description: "The complete question to show the user, in their language." },
-        place_area: { type: "string", maxLength: 60, description: "The broad place the user already named, such as Queens. Omit for non-geographic choices or saved place labels." },
-        place_role: { type: "string", enum: ["origin", "destination", "stop"], description: "Which trip location needs a more specific answer. Required with place_area." },
+        question: { type: "string", maxLength: MAX_QUESTION_CHARS, description: "Question in the user's language." },
+        place_area: { type: "string", maxLength: 60, description: "Area already named by the user. Omit for non-geographic or saved place choices." },
+        place_role: { type: "string", enum: ["origin", "destination", "stop"], description: "Required with place_area." },
+        plan: {
+          ...PLAN_PARAMETERS,
+          description: "Full itinerary and settings. Put place_area in the unresolved endpoint or stop.",
+        },
         options: {
           type: "array",
           items: { type: "string", maxLength: MAX_OPTION_CHARS },
           minItems: 2,
           maxItems: MAX_OPTIONS,
-          description: "Two to four distinct answers. With place_area, suggest real neighborhoods, stations or landmarks within it for the app to verify. Omit an Other answer because the user can type one.",
+          description: "Distinct answers. For place_area, suggest real places within it. Skip Other.",
         },
       },
       required: ["question", "options"],
@@ -97,6 +102,17 @@ export async function askPlaceQuestion(context: ToolContext, args: Record<string
     }
   }
 
-  if (options.length) context.emit({ type: "card", card: { kind: "place-choice", question, role, query: area, options } });
+  if (options.length) {
+    const input = args.plan;
+    const checked = input && typeof input === "object" && !Array.isArray(input)
+      ? validatePlanArgs(input as Record<string, unknown>)
+      : null;
+    const plan = checked?.ok ? checked.value : undefined;
+    const places = plan ? (role === "stop" ? plan.stops : [plan[role]]) : [];
+    context.emit({ type: "card", card: {
+      kind: "place-choice", question, role, query: area, options,
+      ...(places.some((place) => normalizePlaceQuery(place) === normalizePlaceQuery(area)) ? { plan } : {}),
+    } });
+  }
   return { content: JSON.stringify({ status: "needs_user_choice", place: area }), stop: { reply: question } };
 }

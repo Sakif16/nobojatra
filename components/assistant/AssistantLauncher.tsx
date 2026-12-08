@@ -33,8 +33,8 @@ import ChatList from "./ChatList";
 /**
  * The trip assistant's chat button and panel, on every signed-in page.
  *
- * Chats are stored on the server against the account (30 days), so opening
- * the panel resumes the latest one for the current country, on any device.
+ * The panel opens in a new chat. Recent lists chats saved to the account
+ * in the current country (30 days) on any device.
  * The panel sends only the new message and the chat id; the server keeps the
  * history. See docs/AI_ASSISTANT_V2_PLAN.md.
  */
@@ -48,6 +48,7 @@ type Entry =
 
 type SendExtras = {
   pick?: { query: string; place: ResolvedPlace };
+  answerPlace?: string;
   focusTrip?: { tripHistoryId: string; routeId: string };
 };
 
@@ -138,10 +139,8 @@ function AssistantPanel({ country, open, setOpen, voiceAvailable }: {
   const [chatId, setChatId] = useState<string | null>(null);
   const [entries, setEntries] = useState<Entry[]>([]);
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
-  // The country whose latest chat has been loaded; another one means loading.
-  const [loadedFor, setLoadedFor] = useState<CountryCode | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [openingChat, setOpeningChat] = useState(false);
+  const [loadError, setLoadError] = useState<{ id: string; message: string } | null>(null);
+  const [loading, setLoading] = useState(false);
   const [chats, setChats] = useState<ChatSummary[] | null>(null);
   const [listError, setListError] = useState<string | null>(null);
   const [input, setInput] = useState("");
@@ -149,14 +148,13 @@ function AssistantPanel({ country, open, setOpen, voiceAvailable }: {
   const [voiceLanguage, setVoiceLanguage] = useState<VoiceLanguage>("auto");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
-  const [reloadKey, setReloadKey] = useState(0);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const loadVersion = useRef(0);
+  const writingPlace = useRef<{ id: number; query: string } | null>(null);
 
-  const loading = openingChat || (loadedFor !== country && !loadError);
   const showVoice = voiceAvailable && open && view === "chat" && !busy && !loading && !loadError;
 
   function showPlannerWeather(card: MappedWeather) {
@@ -184,43 +182,6 @@ function AssistantPanel({ country, open, setOpen, voiceAvailable }: {
     }
   }
 
-  // Resume the latest chat for this country when the panel opens, and again
-  // after a country switch.
-  useEffect(() => {
-    if (!open || loadedFor === country) return;
-    let cancelled = false;
-    const version = ++loadVersion.current;
-    const controller = new AbortController();
-
-    (async () => {
-      try {
-        const listed = await fetch("/api/assistant/conversations", { signal: controller.signal, cache: "no-store" });
-        if (!listed.ok) throw new Error(await readError(listed, "Your chats could not be loaded."));
-        const { chats: found } = (await listed.json()) as { chats: ChatSummary[] };
-        let detail: ChatDetail | null = null;
-        if (found[0]) {
-          const response = await fetch(`/api/assistant/conversations/${found[0].id}`, { signal: controller.signal, cache: "no-store" });
-          if (!response.ok) throw new Error(await readError(response, "Your chat could not be loaded."));
-          detail = ((await response.json()) as { chat: ChatDetail }).chat;
-        }
-        if (cancelled || version !== loadVersion.current) return;
-        setChats(found);
-        setChatId(detail?.id ?? null);
-        setEntries(detail ? toEntries(detail.messages) : []);
-        setSuggestions(detail ? lastSuggestions(detail.messages) : []);
-        setLoadError(null);
-        setLoadedFor(country);
-      } catch (error) {
-        if (!cancelled && version === loadVersion.current) setLoadError(getErrorMessage(error, "Your chats could not be loaded."));
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [open, country, loadedFor, reloadKey]);
-
   useEffect(() => {
     if (open && view === "chat" && !loading) inputRef.current?.focus();
   }, [open, view, loading]);
@@ -238,25 +199,19 @@ function AssistantPanel({ country, open, setOpen, voiceAvailable }: {
   }, []);
 
   function changeOpen(nextOpen: boolean) {
-    if (nextOpen && !busy) setLoadedFor(null);
+    if (nextOpen) startOver();
     setOpen(nextOpen);
-  }
-
-  function retryLoad() {
-    setLoadError(null);
-    setLoadedFor(null);
-    setReloadKey((key) => key + 1);
   }
 
   function startOver() {
     loadVersion.current++;
+    writingPlace.current = null;
     setVoiceSession((current) => current + 1);
     const active = abortRef.current;
     abortRef.current = null;
     active?.abort();
     setChatId(null);
-    setLoadedFor(country);
-    setOpeningChat(false);
+    setLoading(false);
     setLoadError(null);
     setInput("");
     setEntries([]);
@@ -272,7 +227,7 @@ function AssistantPanel({ country, open, setOpen, voiceAvailable }: {
     setListError(null);
     setChats(null);
     try {
-      const response = await fetch("/api/assistant/conversations");
+      const response = await fetch("/api/assistant/conversations", { cache: "no-store" });
       if (!response.ok) throw new Error(await readError(response, "Your chats could not be loaded."));
       const data = (await response.json()) as { chats: ChatSummary[] };
       if (version === loadVersion.current) setChats(data.chats);
@@ -287,14 +242,14 @@ function AssistantPanel({ country, open, setOpen, voiceAvailable }: {
     abortRef.current = null;
     active?.abort();
     setBusy(false);
-    setOpeningChat(true);
+    setLoading(true);
     setLoadError(null);
     setView("chat");
     setEntries([]);
     setSuggestions([]);
     setStatus("Loading chat…");
     try {
-      const response = await fetch(`/api/assistant/conversations/${id}`);
+      const response = await fetch(`/api/assistant/conversations/${id}`, { cache: "no-store" });
       if (!response.ok) throw new Error(await readError(response, "That chat could not be loaded."));
       const { chat } = (await response.json()) as { chat: ChatDetail };
       if (version !== loadVersion.current) return;
@@ -304,20 +259,21 @@ function AssistantPanel({ country, open, setOpen, voiceAvailable }: {
     } catch (error) {
       if (version !== loadVersion.current) return;
       setChatId(null);
-      setLoadError(getErrorMessage(error, "That chat could not be loaded."));
+      setLoadError({ id, message: getErrorMessage(error, "That chat could not be loaded.") });
     } finally {
       if (version === loadVersion.current) {
-        setLoadedFor(country);
-        setOpeningChat(false);
+        setLoading(false);
         setStatus(null);
       }
     }
   }
 
   async function removeChat(chat: ChatSummary) {
+    const version = loadVersion.current;
     try {
       const response = await fetch(`/api/assistant/conversations/${chat.id}`, { method: "DELETE" });
       if (!response.ok && response.status !== 404) throw new Error(await readError(response, "That chat could not be deleted."));
+      if (version !== loadVersion.current) return;
       setChats((current) => current?.filter((item) => item.id !== chat.id) ?? null);
       if (chat.id === chatId) {
         const active = abortRef.current;
@@ -330,7 +286,7 @@ function AssistantPanel({ country, open, setOpen, voiceAvailable }: {
         setSuggestions([]);
       }
     } catch (error) {
-      setListError(getErrorMessage(error, "That chat could not be deleted."));
+      if (version === loadVersion.current) setListError(getErrorMessage(error, "That chat could not be deleted."));
     }
   }
 
@@ -338,6 +294,7 @@ function AssistantPanel({ country, open, setOpen, voiceAvailable }: {
     const message = text.trim().slice(0, ASSISTANT_LIMITS.messageChars);
     if (!message || abortRef.current || loading || loadError || view !== "chat") return;
 
+    writingPlace.current = null;
     setEntries((current) => [...current, { id: nextId++, kind: "user", text: message }]);
     setSuggestions([]);
     setInput("");
@@ -362,6 +319,7 @@ function AssistantPanel({ country, open, setOpen, voiceAvailable }: {
         signal: controller.signal,
       });
 
+      if (abortRef.current !== controller) return;
       if (!response.ok) {
         // A chat deleted elsewhere, or from another country: the next message starts a new one.
         if (response.status === 404) setChatId(null);
@@ -453,9 +411,13 @@ function AssistantPanel({ country, open, setOpen, voiceAvailable }: {
     abortRef.current?.abort();
   }
 
-  /** A place picked from chips: the server remembers it for this chat, then the trip is asked for again. */
   function pickPlace(query: string, place: ResolvedPlace) {
     void send(`For "${query}", use ${place.label.split(",")[0]}.`, { pick: { query, place } });
+  }
+
+  function sendDraft() {
+    const choice = writingPlace.current;
+    void send(input, choice && choice.id === entries.at(-1)?.id ? { answerPlace: choice.query } : {});
   }
 
   function applySuggestion(item: Suggestion) {
@@ -519,8 +481,8 @@ function AssistantPanel({ country, open, setOpen, voiceAvailable }: {
             <div ref={listRef} className="flex-1 space-y-3 overflow-y-auto px-4 py-3" aria-live="polite">
               {loadError && (
                 <div role="alert" className="space-y-2 rounded-xl bg-destructive/10 px-3 py-2 text-sm text-destructive">
-                  <p>{loadError}</p>
-                  <button type="button" onClick={retryLoad} className="font-medium underline">Try again</button>
+                  <p>{loadError.message}</p>
+                  <button type="button" onClick={() => void openChat(loadError.id)} className="font-medium underline">Try again</button>
                 </div>
               )}
               {loading && (
@@ -552,7 +514,11 @@ function AssistantPanel({ country, open, setOpen, voiceAvailable }: {
                   return <p key={entry.id} role={entry.text === "Stopped." ? undefined : "alert"} className={cn("rounded-xl px-3 py-2 text-sm", entry.text === "Stopped." ? "bg-muted text-muted-foreground" : "bg-destructive/10 text-destructive")}>{entry.text}</p>;
                 }
                 if (entry.card.kind === "place-choice") {
-                  return <PlaceChoice key={entry.id} card={entry.card} onPick={pickPlace} onWrite={() => inputRef.current?.focus()} disabled={busy || (entry.card.question !== undefined && entry.id !== entries.at(-1)?.id)} />;
+                  const { query } = entry.card;
+                  return <PlaceChoice key={entry.id} card={entry.card} onPick={pickPlace} onWrite={() => {
+                    writingPlace.current = { id: entry.id, query };
+                    inputRef.current?.focus();
+                  }} disabled={busy || (entry.card.question !== undefined && entry.id !== entries.at(-1)?.id)} />;
                 }
                 if (entry.card.kind === "account-details") {
                   return <AccountDetails key={entry.id} card={entry.card} />;
@@ -625,7 +591,7 @@ function AssistantPanel({ country, open, setOpen, voiceAvailable }: {
 
           <form
             className="border-t border-border p-3"
-            onSubmit={(event) => { event.preventDefault(); if (busy) stop(); else void send(input); }}
+            onSubmit={(event) => { event.preventDefault(); if (busy) stop(); else sendDraft(); }}
           >
             <div className={cn("grid items-end gap-x-2", showVoice ? "grid-cols-[minmax(0,1fr)_auto_auto]" : "grid-cols-[minmax(0,1fr)_auto]")}>
               <label htmlFor="assistant-input" className="sr-only">Message NoboJatra AI</label>
@@ -641,7 +607,7 @@ function AssistantPanel({ country, open, setOpen, voiceAvailable }: {
                 onKeyDown={(event) => {
                   if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                     event.preventDefault();
-                    if (!busy) void send(input);
+                    if (!busy) sendDraft();
                   }
                 }}
                 placeholder="Ask NoboJatra AI…"

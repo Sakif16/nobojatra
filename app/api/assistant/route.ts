@@ -11,6 +11,7 @@ import { AssistantError, AssistantStopped } from "@/lib/assistant/ollama";
 import { createAssistantChat } from "@/lib/assistant/chat-provider";
 import { appendTurn, chatHistory, createChat, loadChat, tripFromCards, type LoadedChat } from "@/lib/assistant/conversations";
 import { normalizePlaceQuery } from "@/lib/assistant/places";
+import { planFromPlaceChoice } from "@/lib/assistant/plan-arguments";
 import { createInformationSources, type InformationSources } from "@/lib/assistant/information-data";
 import { isInsideServiceArea } from "@/lib/trip-input";
 import { readAssistantRequest } from "@/lib/assistant/request";
@@ -181,22 +182,38 @@ async function handlePost(req: NextRequest) {
     currentTrip: chat.context.currentTrip ?? null,
   };
   let trafficChoice: Parameters<typeof runAssistantTurn>[0]["trafficChoice"];
-  if (request.pick) {
-    const { query, place } = request.pick;
-    const key = normalizePlaceQuery(query);
-    const lastAnswer = chat.messages.at(-1);
-    const card = lastAnswer?.role === "assistant" && !lastAnswer.error
-      ? lastAnswer.cards.find((item) => item.kind === "place-choice" && item.trafficRoute && normalizePlaceQuery(item.query) === key)
-      : undefined;
-    if (card?.kind === "place-choice" && card.trafficRoute && card.role !== "stop") {
-      const choice = card.options.find((option) => option.label === place.label && option.lat === place.lat && option.lng === place.lng);
-      if (!choice) return NextResponse.json({ success: false, message: "Choose one of the listed places for traffic." }, { status: 400 });
-      trafficChoice = { query: card.trafficRoute, role: card.role, place: choice };
+  let tripChoice: Parameters<typeof runAssistantTurn>[0]["tripChoice"];
+  const pendingIndex = chat.messages.findLastIndex((message) => message.role === "assistant" &&
+    (!message.error || message.cards.some((card) => card.kind === "trip" || card.kind === "traffic-route")));
+  const query = request.pick?.query ?? request.answerPlace;
+  const card = chat.messages[pendingIndex]?.cards.find((item) => item.kind === "place-choice" &&
+    (!query || normalizePlaceQuery(item.query) === normalizePlaceQuery(query)));
+  if (card?.kind === "place-choice") {
+    const plan = planFromPlaceChoice(card, chat.messages[pendingIndex - 1]?.text ?? "");
+    if (plan || card.trafficRoute) {
+      const picked = request.pick?.place;
+      const answer = normalizePlaceQuery(request.message);
+      const choices = card.options.filter((option) => picked
+        ? option.label === picked.label && option.lat === picked.lat && option.lng === picked.lng
+        : [option.label, option.label.split(",")[0]].some((label) => normalizePlaceQuery(label) === answer));
+      const place = choices.length === 1 ? choices[0] : undefined;
+      if (picked && !place) {
+        return NextResponse.json({ success: false, message: "Choose one of the listed places." }, { status: 400 });
+      }
+      if (place && !isInsideServiceArea(place, card.trafficRoute?.country ?? country)) {
+        return NextResponse.json({ success: false, message: "That place is outside the area this app plans in." }, { status: 400 });
+      }
+      if (card.trafficRoute && place && card.role !== "stop") trafficChoice = { query: card.trafficRoute, role: card.role, place };
+      if (plan && (place || request.answerPlace)) {
+        tripChoice = { plan, choice: { role: card.role, query: card.query, place, answer: place ? undefined : request.message } };
+      }
     }
-    if (!isInsideServiceArea(place, trafficChoice?.query.country ?? country)) {
+  }
+  if (request.pick && !trafficChoice && !tripChoice) {
+    if (!isInsideServiceArea(request.pick.place, country)) {
       return NextResponse.json({ success: false, message: "That place is outside the area this app plans in." }, { status: 400 });
     }
-    if (!trafficChoice) context.resolvedPlaces![key] = place;
+    context.resolvedPlaces![normalizePlaceQuery(request.pick.query)] = request.pick.place;
   }
   if (request.focusTrip) {
     const trip = tripFromCards(chat.messages, request.focusTrip.tripHistoryId, request.focusTrip.routeId);
@@ -241,6 +258,7 @@ async function handlePost(req: NextRequest) {
           },
           deps,
           trafficChoice,
+          tripChoice,
           chat: model.chat,
           emit: capture,
           now: startedAt,

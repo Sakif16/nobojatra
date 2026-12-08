@@ -1,6 +1,6 @@
 import "server-only";
 
-import { isConfigured } from "@/lib/env";
+import { getGroqChatApiKey, isConfigured } from "@/lib/env";
 import { groqChat } from "@/lib/assistant/groq";
 import { AssistantStopped, getOllamaConfig, OllamaResponseError, ollamaChat, type ChatDeps, type ChatInput } from "@/lib/assistant/ollama";
 
@@ -31,7 +31,7 @@ async function ollamaBalanceIsEmpty(config: ReturnType<typeof getOllamaConfig>, 
 export function createAssistantChat({ onReset, ...deps }: ChatDeps & { onReset?: () => void } = {}) {
   const env = deps.env ?? process.env;
   const config = getOllamaConfig(env);
-  const groqAvailable = isConfigured(env.GROQ_API_KEY);
+  const groqAvailable = Boolean(getGroqChatApiKey(env));
   const knownEmpty = exhausted?.apiKey === config.apiKey && exhausted.url === config.url && exhausted.until > Date.now();
   let provider: "ollama" | "groq" = groqAvailable && (!isConfigured(env.OLLAMA_API_KEY) || knownEmpty) ? "groq" : "ollama";
 

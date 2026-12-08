@@ -2,7 +2,7 @@ import type { CountryCode } from "@/lib/country-config";
 import { AssistantStopped, type ChatInput, type ChatResult, type OllamaMessage } from "@/lib/assistant/ollama";
 import { buildSystemPrompt } from "@/lib/assistant/prompt";
 import type { SavedPlace } from "@/lib/assistant/places";
-import { runTool, runTripAction, TOOL_DEFINITIONS, type ToolContext, type ToolDeps } from "@/lib/assistant/tools";
+import { resumeTripPlan, runTool, runTripAction, TOOL_DEFINITIONS, type ToolContext, type ToolDeps } from "@/lib/assistant/tools";
 import { suggestNextSteps } from "@/lib/assistant/followups";
 import { ASK_QUESTION_TOOL } from "@/lib/assistant/questions";
 import { resumeRouteTraffic } from "@/lib/assistant/information-tools";
@@ -72,6 +72,7 @@ export async function runAssistantTurn({
   chat,
   emit,
   trafficChoice,
+  tripChoice,
   now = new Date(),
   clock = Date.now,
   signal,
@@ -83,6 +84,7 @@ export async function runAssistantTurn({
   chat: (input: ChatInput) => Promise<ChatResult>;
   emit: (event: AssistantEvent) => void;
   trafficChoice?: { query: TrafficRouteQuery; role: "origin" | "destination"; place: ResolvedPlace };
+  tripChoice?: { plan: Parameters<typeof resumeTripPlan>[0]; choice: Parameters<typeof resumeTripPlan>[1] };
   now?: Date;
   clock?: () => number;
   /** The user's Stop. */
@@ -135,9 +137,14 @@ export async function runAssistantTurn({
   ];
   const usage: TurnUsage = { calls: 0, input: 0, output: 0 };
   if (signal?.aborted) throw new AssistantStopped();
-  let reply = trafficChoice
-    ? await resumeRouteTraffic(trafficChoice.query, trafficChoice, toolContext)
-    : (await runTripAction(userMessage, toolContext))?.stop?.reply ?? null;
+  let reply: string | null;
+  if (trafficChoice) {
+    reply = await resumeRouteTraffic(trafficChoice.query, trafficChoice, toolContext);
+  } else if (tripChoice) {
+    reply = await resumeTripPlan(tripChoice.plan, tripChoice.choice, toolContext);
+  } else {
+    reply = (await runTripAction(userMessage, toolContext))?.stop?.reply ?? null;
+  }
   if (signal?.aborted) throw new AssistantStopped();
   if (!reply) emit({ type: "status", text: "Thinking…" });
 

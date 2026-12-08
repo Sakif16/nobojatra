@@ -19,6 +19,7 @@ test("voice uploads accept the recorder's WAV format and reject forged size and 
 
 test("Whisper transcription requires a session, validates audio, and passes the requested language", async () => {
   const previousKey = process.env.GROQ_API_KEY;
+  const previousChatKey = process.env.GROQ_API_KEY_2;
   const originalFetch = globalThis.fetch;
   let session = false;
   let userId = "signed-in-user";
@@ -31,6 +32,7 @@ test("Whisper transcription requires a session, validates audio, and passes the 
   let retryUnsupported = false;
   let englishRetryScore = -0.9;
   process.env.GROQ_API_KEY = "test-groq-key";
+  process.env.GROQ_API_KEY_2 = "test-chat-key";
   globalThis.fetch = async (url, options) => {
     upstream.push({ url, options });
     const hint = options.body.get("language");
@@ -162,5 +164,7 @@ test("Whisper transcription requires a session, validates audio, and passes the 
     globalThis.fetch = originalFetch;
     if (previousKey === undefined) delete process.env.GROQ_API_KEY;
     else process.env.GROQ_API_KEY = previousKey;
+    if (previousChatKey === undefined) delete process.env.GROQ_API_KEY_2;
+    else process.env.GROQ_API_KEY_2 = previousChatKey;
   }
 });

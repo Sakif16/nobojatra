@@ -456,6 +456,25 @@ test("a turn runs the tool the model asks for, then replies", async () => {
   assert.doesNotMatch(second.at(-1).content, /House 9|Road 4/);
 });
 
+test("a standalone trip preview shows the route and fares in one model call", async () => {
+  const { runAssistantTurn } = turnModule();
+  const { context: { deps } } = toolContext();
+  const emitted = [];
+  const result = await runAssistantTurn({
+    history: [{ role: "user", content: "Plan a trip from home to Gulshan" }],
+    context: {}, profile: PROFILE, deps,
+    emit: (event) => emitted.push(event),
+    chat: async () => ({
+      content: "", usage: { input: 900, output: 30 },
+      toolCalls: [{ name: "plan_trip", arguments: { origin: "home", destination: "Gulshan", presentation: "overview" } }],
+    }),
+  });
+  assert.equal(result.usage.calls, 1);
+  assert.equal(result.reply, "I opened the route in the planner.");
+  assert.ok(result.cards.find((card) => card.kind === "trip").rides.length > 0);
+  assert.ok(emitted.some((event) => event.type === "open-map"));
+});
+
 test("a question offers a bounded set of distinct choices and pauses other requested tools", async () => {
   const { runTool } = tools();
   const { context, calls } = toolContext();
@@ -597,12 +616,14 @@ async function events(response) {
 test("the endpoint needs a key and a session, and checks its input", async () => {
   const previous = process.env.OLLAMA_API_KEY;
   const previousGroq = process.env.GROQ_API_KEY;
+  const previousGroqChat = process.env.GROQ_API_KEY_2;
   try {
     delete process.env.OLLAMA_API_KEY;
     delete process.env.GROQ_API_KEY;
+    delete process.env.GROQ_API_KEY_2;
     assert.equal((await post(endpoint(), { message: "hi" })).status, 503);
 
-    process.env.GROQ_API_KEY = "groq-test-key";
+    process.env.GROQ_API_KEY_2 = "groq-chat-test-key";
     assert.equal((await post(endpoint({ signedIn: false }), { message: "hi" })).status, 401);
 
     process.env.OLLAMA_API_KEY = "test-key";
@@ -611,6 +632,7 @@ test("the endpoint needs a key and a session, and checks its input", async () =>
   } finally {
     if (previous === undefined) delete process.env.OLLAMA_API_KEY; else process.env.OLLAMA_API_KEY = previous;
     if (previousGroq === undefined) delete process.env.GROQ_API_KEY; else process.env.GROQ_API_KEY = previousGroq;
+    if (previousGroqChat === undefined) delete process.env.GROQ_API_KEY_2; else process.env.GROQ_API_KEY_2 = previousGroqChat;
   }
 });
 
@@ -625,10 +647,61 @@ function groqStream(...chunks) {
   }), { headers: { "Content-Type": "text/event-stream" } });
 }
 
+test("Groq drops older long chat text while keeping the clarification and active tool exchange", async () => {
+  const { groqChat } = load("lib/assistant/groq.ts", budget());
+  const recent = [
+    { role: "user", content: "Plan a trip from home to Queens." },
+    { role: "assistant", content: "Where in Queens are you headed?" },
+    { role: "user", content: "Astoria" },
+  ];
+  await groqChat({
+    tools: [],
+    messages: [
+      { role: "system", content: "Current trip: home to Astoria." },
+      { role: "user", content: "OLDER ".repeat(500) },
+      { role: "assistant", content: "An older reply." },
+      ...recent,
+      { role: "assistant", content: "", tool_calls: [{ id: "plan", function: { name: "plan_trip", arguments: {} } }] },
+      { role: "tool", tool_name: "plan_trip", content: '{"status":"ok"}' },
+    ],
+  }, {
+    env: { GROQ_API_KEY: "test-key" }, spend: async () => {},
+    fetch: async (_url, init) => {
+      const { messages } = JSON.parse(init.body);
+      assert.equal(messages.length, 6);
+      assert.equal(messages[0].role, "system");
+      assert.deepEqual(messages.slice(1, 4), recent);
+      assert.equal(messages[4].tool_calls[0].id, "plan");
+      assert.equal(messages[5].tool_call_id, "plan");
+      return Response.json({ choices: [{ message: { content: "Done." } }] });
+    },
+  });
+});
+
+test("Groq sends fewer tools for clear standalone requests and keeps all tools for combined tasks", async () => {
+  const { groqChat } = load("lib/assistant/groq.ts", budget());
+  const { TOOL_DEFINITIONS } = tools();
+  for (const [content, expected] of [
+    ["Plan a trip from Uttara to Banani for 2 passengers.", ["plan_trip", "ask_question"]],
+    ["গুলশানের আবহাওয়া এখন কেমন?", ["get_weather", "ask_question"]],
+    ["How's the traffic from Queens to Manhattan?", ["get_traffic", "ask_question"]],
+    ["Plan a trip from Uttara to Banani and check tomorrow's weather", TOOL_DEFINITIONS.map((tool) => tool.function.name)],
+  ]) {
+    await groqChat({ messages: [{ role: "user", content }], tools: TOOL_DEFINITIONS }, {
+      env: { GROQ_API_KEY: "test-key" }, spend: async () => {},
+      fetch: async (_url, init) => {
+        assert.deepEqual(JSON.parse(init.body).tools.map((tool) => tool.function.name), expected);
+        return Response.json({ choices: [{ message: { content: "Done." } }] });
+      },
+    });
+  }
+});
+
 test("an exhausted Ollama account falls back to streamed Groq tools and replies without replanning", async () => {
-  const previous = { ollama: process.env.OLLAMA_API_KEY, groq: process.env.GROQ_API_KEY, base: process.env.OLLAMA_BASE_URL, fetch: globalThis.fetch };
+  const previous = { ollama: process.env.OLLAMA_API_KEY, groq: process.env.GROQ_API_KEY, groqChat: process.env.GROQ_API_KEY_2, base: process.env.OLLAMA_BASE_URL, fetch: globalThis.fetch };
   process.env.OLLAMA_API_KEY = "ollama-credits-test-key";
   process.env.GROQ_API_KEY = "groq-test-key";
+  process.env.GROQ_API_KEY_2 = "groq-chat-test-key";
   process.env.OLLAMA_BASE_URL = "https://ollama.com/api";
   const requests = [];
   const spends = [];
@@ -638,7 +711,7 @@ test("an exhausted Ollama account falls back to streamed Groq tools and replies 
     if (url.endsWith("/api/chat")) return new Response("", { status: 500 });
     if (url.endsWith("/api/balance")) return Response.json({ included: { balance_usd: 0 }, purchased: { balance_usd: 0 } });
     assert.equal(url, "https://api.groq.com/openai/v1/chat/completions");
-    assert.equal(init.headers.Authorization, "Bearer groq-test-key");
+    assert.equal(init.headers.Authorization, "Bearer groq-chat-test-key");
     const body = JSON.parse(init.body);
     assert.ok(body.tools.some(({ function: { name } }) => name === "get_weather"));
     if (++groqCalls === 1) return groqStream(
@@ -665,7 +738,7 @@ test("an exhausted Ollama account falls back to streamed Groq tools and replies 
     assert.equal(stream.find(({ type }) => type === "reply").text, "যাত্রার পথ তৈরি হয়েছে।");
     assert.equal(api.store.docs[0].messages[1].error, false);
   } finally {
-    for (const [key, value] of [["OLLAMA_API_KEY", previous.ollama], ["GROQ_API_KEY", previous.groq], ["OLLAMA_BASE_URL", previous.base]]) {
+    for (const [key, value] of [["OLLAMA_API_KEY", previous.ollama], ["GROQ_API_KEY", previous.groq], ["GROQ_API_KEY_2", previous.groqChat], ["OLLAMA_BASE_URL", previous.base]]) {
       if (value === undefined) delete process.env[key]; else process.env[key] = value;
     }
     globalThis.fetch = previous.fetch;
@@ -983,17 +1056,18 @@ test("a saved question and the selected visible answer continue the same trip re
   }
 });
 
-test("a broad destination offers verified places and continues with a click or a typed reply", async () => {
+test("a broad destination preserves the itinerary when the user clicks a place or writes another answer", async () => {
   const previous = process.env.OLLAMA_API_KEY;
   process.env.OLLAMA_API_KEY = "test-key";
-  const original = "manhattan to queens";
+  const original = "Plan a trip from Manhattan to Queens via Grand Central for three passengers";
   const question = "Where in Queens are you headed?";
   const manhattan = { label: "Manhattan, New York", lat: 40.78, lng: -73.97 };
+  const station = { label: "Grand Central, New York", lat: 40.75, lng: -73.98 };
   const astoria = { label: "Astoria, Queens County, New York", lat: 40.77, lng: -73.92 };
   const flushing = { label: "Flushing, Queens, New York", lat: 40.76, lng: -73.83 };
   const forestHills = { label: "Forest Hills, Queens, New York", lat: 40.72, lng: -73.84 };
   const geo = new Map([
-    ["Manhattan", [manhattan]], ["Astoria, Queens", [astoria]], ["Flushing, Queens", [flushing]],
+    ["Manhattan", [manhattan]], ["Grand Central", [station]], ["Astoria, Queens", [astoria]], ["Flushing, Queens", [flushing]],
     ["Wrong Place, Queens", [{ label: "Wrong Place, Manhattan, New York", lat: 40.78, lng: -73.97 }]],
     ["Forest Hills", [forestHills]],
   ]);
@@ -1003,34 +1077,84 @@ test("a broad destination offers verified places and continues with a click or a
       searchPlaces: (req) => geo.get(new URL(req.url).searchParams.get("query")) ?? [],
       chat: async ({ messages }) => {
         const usage = { input: 1, output: 1 };
-        const latest = messages.at(-1);
-        if (latest.role === "tool") return { content: "The trip is ready.", toolCalls: [], usage };
-        if (latest.content === original) return { content: "", usage, toolCalls: [{ name: "ask_question", arguments: {
+        assert.equal(messages.at(-1).content, original, "Resolving a place should need no additional model reply.");
+        return { content: "", usage, toolCalls: [{ name: "ask_question", arguments: {
           question, place_area: "Queens", place_role: "destination", options: ["Astoria", "Wrong Place", "Flushing"],
-        } }] };
-        assert.deepEqual(messages.slice(-3, -1).map(({ content }) => content), [original, question]);
-        return { content: "", usage, toolCalls: [{ name: "plan_trip", arguments: {
-          origin: "Manhattan", destination: latest.content === "Forest Hills" ? "Forest Hills" : "Queens",
+          plan: { origin: "Manhattan", destination: "Queens", stops: ["Grand Central"], passengers: 3 },
         } }] };
       },
     });
     const asked = await events(await post(api, { message: original }));
     const card = asked.find((event) => event.type === "card").card;
-    assert.deepEqual(card, { kind: "place-choice", role: "destination", query: "Queens", question, options: [astoria, flushing] });
+    assert.deepEqual(card.options, [astoria, flushing]);
+    assert.equal(card.kind, "place-choice");
     assert.deepEqual(api.store.docs[0].messages[1].cards, [card]);
     assert.equal(api.handlers.routes.length, 0);
 
-    await events(await post(api, { conversationId: asked[0].id, message: 'For "Queens", use Astoria.', pick: { query: card.query, place: card.options[0] } }));
+    const picked = await events(await post(api, { conversationId: asked[0].id, message: 'For "Queens", use Astoria.', pick: { query: card.query, place: card.options[0] } }));
+    assert.ok(picked.some(({ type }) => type === "open-map"));
     const clicked = await api.handlers.routes[0].json();
     assert.deepEqual(clicked.origin, manhattan);
     assert.deepEqual(clicked.destination, astoria);
+    assert.equal(clicked.stops[0].label, station.label);
+    assert.equal(clicked.passengerCount, 3);
     assert.ok(api.handlers.search.every((req) => new URL(req.url).searchParams.get("query") !== "Queens"));
 
     const askedAgain = await events(await post(api, { message: original }));
-    await events(await post(api, { conversationId: askedAgain[0].id, message: "Forest Hills" }));
+    const answered = await events(await post(api, { conversationId: askedAgain[0].id, message: "Forest Hills", answerPlace: "Queens" }));
+    assert.ok(answered.some(({ type }) => type === "open-map"));
     const typed = await api.handlers.routes[1].json();
     assert.deepEqual(typed.origin, manhattan);
     assert.deepEqual(typed.destination, forestHills);
+    assert.deepEqual(typed.stops, clicked.stops);
+    assert.equal(typed.passengerCount, 3);
+    assert.equal(api.handlers.fares.length, 2);
+  } finally {
+    if (previous === undefined) delete process.env.OLLAMA_API_KEY; else process.env.OLLAMA_API_KEY = previous;
+  }
+});
+
+test("typing Astoria after a provider error resumes an older Queens place choice and opens the planner", async () => {
+  const previous = process.env.OLLAMA_API_KEY;
+  process.env.OLLAMA_API_KEY = "test-key";
+  const request = "manhattan to queens";
+  const manhattan = { label: "Manhattan, New York", lat: 40.78, lng: -73.97 };
+  const astoria = { label: "Astoria, Queens, New York", lat: 40.77, lng: -73.92 };
+  const question = "Where in Queens are you headed?";
+  const store = assistantStore();
+  try {
+    const chat = await store.storage.createChat("user-1", "US", request);
+    await store.storage.appendTurn("user-1", chat.id, {
+      user: request,
+      startedAt: new Date(Date.now() - 60_000),
+      reply: {
+        text: question, suggestions: [], error: false,
+        cards: [{ kind: "place-choice", role: "destination", query: "Queens", question, options: [astoria] }],
+      },
+      context: {},
+    });
+    await store.storage.appendTurn("user-1", chat.id, {
+      user: 'For "Queens", use Astoria.',
+      startedAt: new Date(Date.now() - 30_000),
+      reply: { text: "Groq chat is busy right now. Please try again shortly.", cards: [], suggestions: [], error: true },
+      context: { resolvedPlaces: { queens: astoria } },
+    });
+    const api = endpoint({
+      store, profile: { country: "US" },
+      chat: async () => assert.fail("The assistant already has the itinerary and a verified destination."),
+      searchPlaces: (req) => new URL(req.url).searchParams.get("query") === "manhattan" ? [manhattan] : [],
+    });
+    const output = await events(await post(api, { conversationId: chat.id, message: "astoria" }));
+    assert.deepEqual(output.find(({ type }) => type === "open-map"), {
+      type: "open-map", tripHistoryId: "trip-1", routeId: ROUTES[0].id,
+    });
+    const trip = output.find(({ type, card }) => type === "card" && card.kind === "trip").card;
+    assert.equal(trip.origin.label, manhattan.label);
+    assert.equal(trip.destination.label, astoria.label);
+    assert.ok(trip.rides.length > 0);
+    assert.equal(api.handlers.routes.length, 1);
+    assert.equal(api.handlers.fares.length, 1);
+    assert.equal(api.handlers.search.length, 1);
   } finally {
     if (previous === undefined) delete process.env.OLLAMA_API_KEY; else process.env.OLLAMA_API_KEY = previous;
   }
