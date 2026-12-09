@@ -111,6 +111,7 @@ export default function SavedTripForm({
       <div className="flex flex-col gap-1.5">
         <span className="text-xs font-medium text-muted-foreground">From</span>
         <PlaceAutocomplete
+          label="From"
           placeholder="Enter location"
           value={originLabel}
           savedPlaces={savedPlaces}
@@ -129,6 +130,7 @@ export default function SavedTripForm({
       <div className="flex flex-col gap-1.5">
         <span className="text-xs font-medium text-muted-foreground">To</span>
         <PlaceAutocomplete
+          label="To"
           placeholder="Enter destination"
           value={destinationLabel}
           savedPlaces={savedPlaces}

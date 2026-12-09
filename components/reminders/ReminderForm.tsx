@@ -219,7 +219,7 @@ function Fields({ kind, targetId, timeZone, departureAt, reminder, focusPanel }:
               value={time}
               onChange={(event) => change(() => setTime(event.target.value))}
               aria-describedby={hintId}
-              className={fieldClassName(false, "w-40 max-w-full text-base sm:text-sm")}
+              className={fieldClassName(false, "w-40 max-w-full")}
             />
             <p id={hintId} className="mt-1 text-xs text-muted-foreground">
               The time where the trip starts ({timeZone.replaceAll("_", " ")}).

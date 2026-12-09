@@ -26,7 +26,7 @@ export default function BackLink({
   return (
     <Link
       href={href}
-      className={`inline-flex items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground ${className ?? ""}`}
+      className={`-my-3 inline-flex items-center gap-1.5 py-3 text-sm text-muted-foreground transition-colors hover:text-foreground ${className ?? ""}`}
     >
       <ArrowLeft className="size-4" aria-hidden />
       {label}

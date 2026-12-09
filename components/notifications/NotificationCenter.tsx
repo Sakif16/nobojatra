@@ -27,7 +27,7 @@ import ListRow from "@/components/ui/list-row";
 const SEVERITY_STYLES = {
   info: "text-muted-foreground",
   warning: "text-primary",
-  critical: "text-destructive",
+  critical: "text-destructive-text",
 } as const;
 
 /**
@@ -69,11 +69,11 @@ function AlertRow({
   return (
     <li className={cn("border-b border-border px-1 py-1 last:border-b-0", pending && "opacity-50")}>
       <ListRow staticRow className="items-start" leading={<Icon className={cn("size-4", SEVERITY_STYLES[alert.severity])} aria-hidden />} title={alert.title}
-        meta={<><span className={cn("mt-0.5 block", !alert.href && "line-clamp-1")} title={alert.message}>{alert.message}</span>{weatherNote && <span className="mt-1 flex items-start gap-1.5 text-foreground"><CloudRain className="mt-0.5 size-3.5 shrink-0 text-primary" aria-hidden /><span>{weatherNote}</span></span>}<span className="mt-1 block text-[11px]">{timeAgo(alert.createdAt)}</span>
+        meta={<><span className={cn("mt-0.5 block", !alert.href && "line-clamp-1")} title={alert.message}>{alert.message}</span>{weatherNote && <span className="mt-1 flex items-start gap-1.5 text-foreground"><CloudRain className="mt-0.5 size-3.5 shrink-0 text-primary" aria-hidden /><span>{weatherNote}</span></span>}<span className="mt-1 block text-xs">{timeAgo(alert.createdAt)}</span>
           <span className="mt-2 flex flex-wrap gap-2">
-            {alert.href && <Link href={alert.href} onClick={onOpenLink} className="inline-flex items-center rounded-md border border-primary px-2 py-1 text-[11px] font-medium text-primary hover:bg-primary/10">View trip</Link>}
-            <button type="button" onClick={() => onDismiss(alert.id)} disabled={pending} className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted disabled:pointer-events-none"><X className="size-3" aria-hidden /> Dismiss</button>
-            <button type="button" onClick={() => onSnooze(alert.id)} disabled={pending} className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-[11px] font-medium text-muted-foreground hover:bg-muted disabled:pointer-events-none"><Clock3 className="size-3" aria-hidden /> Snooze 1h</button>
+            {alert.href && <Link href={alert.href} onClick={onOpenLink} className="inline-flex items-center rounded-md border border-primary px-2 py-1 text-xs font-medium text-primary hover:bg-primary/10">View trip</Link>}
+            <button type="button" onClick={() => onDismiss(alert.id)} disabled={pending} className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs font-medium text-foreground hover:bg-muted disabled:pointer-events-none"><X className="size-3" aria-hidden /> Dismiss</button>
+            <button type="button" onClick={() => onSnooze(alert.id)} disabled={pending} className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-muted disabled:pointer-events-none"><Clock3 className="size-3" aria-hidden /> Snooze 1h</button>
           </span></>} />
     </li>
   );
@@ -133,7 +133,7 @@ export default function NotificationCenter({
           <button
             type="button"
             onClick={onDismissAll}
-            className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-medium text-muted-foreground transition hover:bg-muted hover:text-foreground"
+            className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground transition hover:bg-muted hover:text-foreground"
           >
             <CheckCheck className="size-3" aria-hidden />
             Dismiss all
@@ -153,7 +153,7 @@ export default function NotificationCenter({
       {/* A line above the list, not a replacement: failing to load an older
           page or dismiss one must not hide what is already shown. */}
       {showList && actionError && (
-        <p role="alert" className="border-b border-border px-4 py-2 text-xs text-destructive">
+        <p role="alert" className="border-b border-border px-4 py-2 text-xs text-destructive-text">
           {actionError}
         </p>
       )}
@@ -191,7 +191,7 @@ export default function NotificationCenter({
                 type="button"
                 onClick={onLoadMore}
                 disabled={loadingMore}
-                className="rounded-md px-2 py-1 text-[11px] font-medium text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-60"
+                className="rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-60"
               >
                 {loadingMore ? "Loading…" : "Load older notifications"}
               </button>

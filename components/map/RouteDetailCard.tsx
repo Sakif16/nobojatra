@@ -42,7 +42,7 @@ export default function RouteDetailCard({ route, origin, destination, passengers
 
   return (
     <section aria-label="Selected route details" className="planner-fade-up" style={{ animationDelay: "1100ms" }}>
-      <Panel className="bg-card/95 shadow-lg backdrop-blur">
+      <Panel className="bg-card shadow-lg">
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="text-base font-semibold text-foreground">Route {route.rank}</h2>
         <Pill className="font-normal">{route.rank === 1 ? "Suggested" : "Alternative"}</Pill>

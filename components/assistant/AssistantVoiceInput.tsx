@@ -144,7 +144,7 @@ export default function AssistantVoiceInput({ language, onLanguageChange, onTran
           </button>
         </div>
       )}
-      {error && <p role="alert" className="col-span-full row-start-2 mt-2 text-xs text-destructive">{error}</p>}
+      {error && <p role="alert" className="col-span-full row-start-2 mt-2 text-xs text-destructive-text">{error}</p>}
     </>
   );
 }

@@ -163,7 +163,7 @@ function TrafficLegend({
   loading: boolean | undefined;
 }) {
   return (
-    <div className="pointer-events-none absolute top-3 right-3 z-1000 flex flex-col gap-1.5 rounded-xl border border-border bg-card/95 px-3 py-2 text-xs shadow-sm backdrop-blur">
+    <div className="pointer-events-none absolute top-3 right-3 z-1000 flex flex-col gap-1.5 rounded-xl border border-border bg-card px-3 py-2 text-xs shadow-sm">
       {loading ? (
         <span className="text-muted-foreground">Checking live traffic…</span>
       ) : (
@@ -215,6 +215,56 @@ function fitPadding(map: L.Map, reserve: MapOverlayReserve | null | undefined): 
         ? L.point(FIT_PADDING + reserve.width, FIT_PADDING)
         : L.point(FIT_PADDING, FIT_PADDING + reserve.height),
   };
+}
+
+/*
+ * Below lg the map sits in the page's scroll and is nearly as wide as a
+ * phone, so a one-finger swipe on it panned the map and never scrolled the
+ * page: the results under it were hard to reach. On a narrow touch screen one
+ * finger now scrolls the page and two fingers move and zoom the map. With
+ * dragging off, Leaflet's own stylesheet relaxes the container's
+ * touch-action to pan-x pan-y, and its pinch handler pans with the fingers.
+ * Wider or mouse-driven screens keep one-finger dragging.
+ */
+const TWO_FINGER_QUERY = "(max-width: 1023.98px) and (pointer: coarse)";
+
+function TwoFingerPan({ onHint }: { onHint: (show: boolean) => void }) {
+  const map = useMap();
+
+  useEffect(() => {
+    const query = window.matchMedia(TWO_FINGER_QUERY);
+    const container = map.getContainer();
+    let hideTimer: ReturnType<typeof setTimeout> | undefined;
+
+    function apply() {
+      if (query.matches) map.dragging.disable();
+      else map.dragging.enable();
+      onHint(false);
+    }
+    // A one-finger swipe that scrolls the page shows the hint, so a user who
+    // meant to move the map learns how.
+    function handleTouchMove(event: TouchEvent) {
+      if (!query.matches) return;
+      clearTimeout(hideTimer);
+      if (event.touches.length !== 1) {
+        onHint(false);
+        return;
+      }
+      onHint(true);
+      hideTimer = setTimeout(() => onHint(false), 1500);
+    }
+
+    apply();
+    query.addEventListener("change", apply);
+    container.addEventListener("touchmove", handleTouchMove, { passive: true });
+    return () => {
+      clearTimeout(hideTimer);
+      query.removeEventListener("change", apply);
+      container.removeEventListener("touchmove", handleTouchMove);
+    };
+  }, [map, onHint]);
+
+  return null;
 }
 
 function FitBounds({
@@ -345,6 +395,7 @@ export default function RouteMap({
 }: Props) {
   const [showTrafficTiles, setShowTrafficTiles] = useState(false);
   const [fitRequest, setFitRequest] = useState(0);
+  const [twoFingerHint, setTwoFingerHint] = useState(false);
   const country = trafficPreview?.country ?? plannerCountry;
   const origin: LatLng | null | undefined = trafficPreview?.origin ?? plannedOrigin;
   const destination: LatLng | null | undefined = trafficPreview?.destination ?? plannedDestination;
@@ -518,6 +569,7 @@ export default function RouteMap({
         )}
 
         <AttributionControl position="bottomleft" />
+        <TwoFingerPan onHint={setTwoFingerHint} />
         <CountryLimits country={weather?.map.country ?? country} />
         {weatherFocus && weather && (
           <>
@@ -568,6 +620,14 @@ export default function RouteMap({
           </button>
         </MapControl>}
       </MapContainer>
+
+      {/* Above the tiles and route, under Leaflet's controls (z-index 800+). */}
+      <div
+        aria-hidden="true"
+        className={`pointer-events-none absolute inset-0 z-[700] flex items-center justify-center bg-background/60 px-6 text-center text-sm font-medium text-foreground transition-opacity duration-200 ${square ? "" : "rounded-2xl"} ${twoFingerHint ? "opacity-100" : "opacity-0"}`}
+      >
+        Use two fingers to move the map
+      </div>
 
       {hasTrip && (trafficPreview || routeTraffic || (trafficAvailable && showTrafficTiles && trafficLoading)) && (
         <TrafficLegend traffic={trafficPreview ? null : traffic} loading={!trafficPreview && trafficLoading} />

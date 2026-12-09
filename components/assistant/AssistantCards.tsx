@@ -117,11 +117,11 @@ function RideRow({ ride, card, onNavigate }: { ride: RideSummary; card: TripCard
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
           <p className="text-sm font-medium text-foreground">{ride.displayName}</p>
-          {ride.tags.length > 0 && <p className="mt-1 flex flex-wrap gap-1">{ride.tags.map((tag) => <Pill key={tag} className="bg-primary/10 text-[10px] text-primary">{tag}</Pill>)}</p>}
+          {ride.tags.length > 0 && <p className="mt-1 flex flex-wrap gap-1">{ride.tags.map((tag) => <Pill key={tag} className="bg-primary/10 text-xs text-primary">{tag}</Pill>)}</p>}
         </div>
         <div className="shrink-0 text-right">
           <p className="text-sm font-semibold tabular-nums text-foreground">{ride.fareText}</p>
-          {ride.sourceLabel && <p className="text-[10px] text-muted-foreground">{ride.sourceLabel}</p>}
+          {ride.sourceLabel && <p className="text-xs text-muted-foreground">{ride.sourceLabel}</p>}
         </div>
       </div>
       <div className="mt-1.5">
@@ -134,7 +134,7 @@ function RideRow({ ride, card, onNavigate }: { ride: RideSummary; card: TripCard
             {save.status === "saving" ? "Saving…" : `Save ${ride.displayName}`}
           </button>
         )}
-        {save.status === "error" && <p role="alert" className="mt-1 text-xs text-destructive">{save.message}</p>}
+        {save.status === "error" && <p role="alert" className="mt-1 text-xs text-destructive-text">{save.message}</p>}
       </div>
     </li>
   );
@@ -224,7 +224,7 @@ export function TripResult({ card, pricedAt, onRoute, onRefresh, onCompare, onPi
         {card.passengers} passenger{card.passengers === 1 ? "" : "s"} · {card.departureLabel ?? "Leaving now"}
       </p>
       {pricedAt && (
-        <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
+        <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
           <p>Prices from <time dateTime={pricedAt}>{new Intl.DateTimeFormat("en-GB", {
             weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true,
           }).format(new Date(pricedAt))}</time></p>
@@ -241,7 +241,7 @@ export function TripResult({ card, pricedAt, onRoute, onRefresh, onCompare, onPi
             : <>Using <span className="text-foreground">{shortName(guess.chosen.label)}</span> for &ldquo;{guess.query}&rdquo;.</>}
           {guess.alternatives.length > 0 && <span className="mt-1 flex flex-wrap gap-1">
             {guess.alternatives.map((alternative) => (
-              <Chip key={`${alternative.lat},${alternative.lng}`} className="min-h-0 px-2 py-0.5 text-[11px]" buttonProps={{ disabled, onClick: () => onPick(guess.query, alternative), title: alternative.label }}>
+              <Chip key={`${alternative.lat},${alternative.lng}`} className="min-h-0 px-2 py-0.5 text-xs" buttonProps={{ disabled, onClick: () => onPick(guess.query, alternative), title: alternative.label }}>
                 {shortName(alternative.label)}
               </Chip>
             ))}
@@ -255,7 +255,7 @@ export function TripResult({ card, pricedAt, onRoute, onRefresh, onCompare, onPi
             <Chip
               key={route.id}
               selected={route.id === card.routeId}
-              className="min-h-0 px-2.5 py-1 text-[11px]"
+              className="min-h-0 px-2.5 py-1 text-xs"
               buttonProps={{ disabled: disabled || route.id === card.routeId, onClick: () => onRoute(index + 1) }}
             >
               Route {index + 1} · {route.distanceKm} km · {card.comparison?.routes[index]?.minutes ?? route.durationMin} min
@@ -284,7 +284,7 @@ export function TripResult({ card, pricedAt, onRoute, onRefresh, onCompare, onPi
         </details>
       )}
 
-      {card.notes.map((note) => <p key={note} className="mt-1 text-[11px] text-muted-foreground">{note}</p>)}
+      {card.notes.map((note) => <p key={note} className="mt-1 text-xs text-muted-foreground">{note}</p>)}
 
       <div className="mt-3 flex flex-wrap gap-2">
         <Link href={`/?${query}&showFares=1#planner-map`} onClick={() => { onOpenPlanner(); onNavigate(); }} className={buttonVariants({ size: "sm", className: "gap-1" })}>
@@ -308,7 +308,7 @@ export function TripResult({ card, pricedAt, onRoute, onRefresh, onCompare, onPi
           </button>
         )}
       </div>
-      {bookmark.status === "error" && <p role="alert" className="mt-1 text-xs text-destructive">{bookmark.message}</p>}
+      {bookmark.status === "error" && <p role="alert" className="mt-1 text-xs text-destructive-text">{bookmark.message}</p>}
     </div>
   );
 }

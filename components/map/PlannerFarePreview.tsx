@@ -56,7 +56,7 @@ export default function PlannerFarePreview({ tripHistoryId, routeId, country, se
               <dt className="min-w-0 wrap-break-word text-foreground">{ride.displayName}</dt>
               <dd className="shrink-0 text-right font-medium tabular-nums text-foreground">
                 {ride.fareText}
-                {ride.sourceLabel && <span className="block text-[10px] font-normal text-muted-foreground">{ride.sourceLabel}</span>}
+                {ride.sourceLabel && <span className="block text-xs font-normal text-muted-foreground">{ride.sourceLabel}</span>}
               </dd>
             </div>
           ))}

@@ -480,7 +480,7 @@ function AssistantPanel({ country, open, setOpen, voiceAvailable }: {
           ) : (
             <div ref={listRef} className="flex-1 space-y-3 overflow-y-auto px-4 py-3" aria-live="polite">
               {loadError && (
-                <div role="alert" className="space-y-2 rounded-xl bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                <div role="alert" className="space-y-2 rounded-xl bg-destructive/10 px-3 py-2 text-sm text-destructive-text">
                   <p>{loadError.message}</p>
                   <button type="button" onClick={() => void openChat(loadError.id)} className="font-medium underline">Try again</button>
                 </div>
@@ -511,7 +511,7 @@ function AssistantPanel({ country, open, setOpen, voiceAvailable }: {
                   return <p key={entry.id} className="max-w-[90%] text-sm whitespace-pre-wrap text-foreground">{entry.text}{entry.streaming && <span className="ml-0.5 inline-block h-3.5 w-1.5 translate-y-0.5 bg-foreground/60 motion-safe:animate-pulse" aria-hidden />}</p>;
                 }
                 if (entry.kind === "error") {
-                  return <p key={entry.id} role={entry.text === "Stopped." ? undefined : "alert"} className={cn("rounded-xl px-3 py-2 text-sm", entry.text === "Stopped." ? "bg-muted text-muted-foreground" : "bg-destructive/10 text-destructive")}>{entry.text}</p>;
+                  return <p key={entry.id} role={entry.text === "Stopped." ? undefined : "alert"} className={cn("rounded-xl px-3 py-2 text-sm", entry.text === "Stopped." ? "bg-muted text-muted-foreground" : "bg-destructive/10 text-destructive-text")}>{entry.text}</p>;
                 }
                 if (entry.card.kind === "place-choice") {
                   const { query } = entry.card;
@@ -634,7 +634,7 @@ function AssistantPanel({ country, open, setOpen, voiceAvailable }: {
                 </button>
               )}
             </div>
-            <p className="mt-2 text-[10px] text-muted-foreground">Chats are saved for 30 days. {voiceAvailable ? "Ollama Cloud or Groq processes messages. Groq transcribes recordings." : "Ollama Cloud processes messages."} Fares are estimates.</p>
+            <p className="mt-2 text-xs text-muted-foreground">Chats are saved for 30 days. {voiceAvailable ? "Ollama Cloud or Groq processes messages. Groq transcribes recordings." : "Ollama Cloud processes messages."} Fares are estimates.</p>
           </form>
         </Dialog.Popup>
       </Dialog.Portal>
@@ -651,7 +651,7 @@ function AssistantPanel({ country, open, setOpen, voiceAvailable }: {
         {open ? <X className="size-6" aria-hidden /> : (
           <span className="flex flex-col items-center gap-0.5" aria-hidden>
             <Route className="size-6" />
-            <span className="text-[10px] leading-none font-bold">AI</span>
+            <span className="text-xs leading-none font-bold">AI</span>
           </span>
         )}
       </Dialog.Trigger>

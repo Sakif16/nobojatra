@@ -4,9 +4,16 @@
 
 :root {
   --app-header-height: 72px;
-  /* Tells the browser which theme to paint its own widgets in — form
-     controls, scrollbars, the caret, and the autofill overlay. Without it
-     every UA-painted surface renders light over this app's dark palette. */
+  /*
+   * NOT SHOWN: the colour values in this :root block are a light palette that
+   * nothing switches to. app/layout.tsx puts `dark` on <html> permanently, so
+   * the `.dark` block below is the palette every user sees. These are kept
+   * only so a light theme could be added later; change colours in `.dark`.
+   *
+   * color-scheme tells the browser which theme to paint its own widgets in
+   * (form controls, scrollbars, the caret, the autofill overlay). `.dark`
+   * sets it to dark, which is what applies.
+   */
   color-scheme: light;
   --background: oklch(0.9865 0.0029 84.5590);
   --foreground: oklch(0.2207 0.0248 56.5761);
@@ -24,6 +31,14 @@
   --accent-foreground: oklch(0.5695 0.1431 49.5478);
   --destructive: oklch(0.6091 0.2110 32.8375);
   --destructive-foreground: oklch(1.0000 0 0);
+  --destructive-text: oklch(0.5200 0.1900 33.0000);
+  /* Meaning colours: traffic levels, risk, "Best for" and pros. Every use
+     also carries a text label, so none of them carries meaning alone. */
+  --status-good: oklch(0.5200 0.1300 150.0000);
+  --status-warn: oklch(0.5600 0.1200 75.0000);
+  --status-high: oklch(0.5600 0.1600 45.0000);
+  --status-bad: oklch(0.5200 0.1900 25.0000);
+  --status-info: oklch(0.5200 0.1100 235.0000);
   --border: oklch(0.8910 0.0140 76.5739);
   --input: oklch(0.8910 0.0140 76.5739);
   --ring: oklch(0.6205 0.1571 49.3264);
@@ -83,6 +98,15 @@
   --accent-foreground: oklch(0.8627 0.1003 75.1332);
   --destructive: oklch(0.5523 0.1749 33.1738);
   --destructive-foreground: oklch(0.9865 0.0029 84.5590);
+  /* --destructive is a fill. As text on its own 20% tint it measured 2.72:1;
+     this lighter red is 5.4:1 there and 4.8:1 on the 25% hover tint. */
+  --destructive-text: oklch(0.7800 0.1300 33.0000);
+  /* Text on a 15% tint of itself, over the card: all above 5:1. */
+  --status-good: oklch(0.7800 0.1400 150.0000);
+  --status-warn: oklch(0.8300 0.1400 85.0000);
+  --status-high: oklch(0.7400 0.1600 45.0000);
+  --status-bad: oklch(0.7200 0.1700 25.0000);
+  --status-info: oklch(0.7800 0.1000 230.0000);
   --border: oklch(0.3247 0.0226 57.3596);
   --input: oklch(0.3247 0.0226 57.3596);
   --ring: oklch(0.7562 0.1438 62.2270);
@@ -139,6 +163,12 @@
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
+  --color-destructive-text: var(--destructive-text);
+  --color-status-good: var(--status-good);
+  --color-status-warn: var(--status-warn);
+  --color-status-high: var(--status-high);
+  --color-status-bad: var(--status-bad);
+  --color-status-info: var(--status-info);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -323,7 +353,7 @@
   background: var(--card);
   color: var(--card-foreground);
   padding: 2px 6px;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -46,7 +46,7 @@ export default function TextField({
         className={fieldClassName(Boolean(error))}
       />
       {error ? (
-        <p id={errorId} className="mt-2 text-sm text-destructive">
+        <p id={errorId} className="mt-2 text-sm text-destructive-text">
           {error}
         </p>
       ) : null}

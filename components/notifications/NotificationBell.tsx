@@ -87,7 +87,7 @@ function NotificationToast({
     <div
       role="status"
       className={cn(
-        "pointer-events-auto flex w-full max-w-sm gap-3 rounded-xl border px-4 py-3 shadow-lg backdrop-blur motion-safe:animate-[notification-toast-in_220ms_ease-out]",
+        "pointer-events-auto flex w-full max-w-sm gap-3 rounded-xl border px-4 py-3 shadow-lg motion-safe:animate-[notification-toast-in_220ms_ease-out]",
         TOAST_SEVERITY_STYLES[alert.severity],
       )}
     >
@@ -451,7 +451,7 @@ export default function NotificationBell() {
           {unreadCount > 0 && (
             <span
               aria-hidden
-              className="absolute -top-1.5 -right-1.5 inline-flex min-w-4.5 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-semibold text-white tabular-nums"
+              className="absolute -top-1.5 -right-1.5 inline-flex min-w-4.5 items-center justify-center rounded-full bg-destructive px-1 text-xs font-semibold text-white tabular-nums"
             >
               {badgeLabel}
             </span>

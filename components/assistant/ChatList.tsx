@@ -34,7 +34,7 @@ export default function ChatList({
 }) {
   if (error) {
     return (
-      <div role="alert" className="space-y-2 rounded-xl bg-destructive/10 px-3 py-2 text-sm text-destructive">
+      <div role="alert" className="space-y-2 rounded-xl bg-destructive/10 px-3 py-2 text-sm text-destructive-text">
         <p>{error}</p>
         <button type="button" onClick={onRetry} className="font-medium underline">Try again</button>
       </div>
@@ -60,14 +60,14 @@ export default function ChatList({
             <MessageSquare className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
             <span className="min-w-0">
               <span className="block truncate text-sm text-foreground">{chat.title}</span>
-              <span className="block text-[11px] text-muted-foreground">{relativeTime(chat.updatedAt)} · {Math.ceil(chat.messageCount / 2)} message{Math.ceil(chat.messageCount / 2) === 1 ? "" : "s"}</span>
+              <span className="block text-xs text-muted-foreground">{relativeTime(chat.updatedAt)} · {Math.ceil(chat.messageCount / 2)} message{Math.ceil(chat.messageCount / 2) === 1 ? "" : "s"}</span>
             </span>
           </button>
           <button
             type="button"
             onClick={() => onDelete(chat)}
             aria-label={`Delete chat: ${chat.title}`}
-            className="rounded-lg p-2 text-muted-foreground hover:bg-muted hover:text-destructive"
+            className="rounded-lg p-2 text-muted-foreground hover:bg-muted hover:text-destructive-text"
           >
             <Trash2 className="size-3.5" aria-hidden />
           </button>
