@@ -84,7 +84,7 @@ export default function PasswordField({
       ) : null}
 
       {error ? (
-        <p id={errorId} className="mt-2 text-sm text-destructive">
+        <p id={errorId} className="mt-2 text-sm text-destructive-text">
           {error}
         </p>
       ) : null}

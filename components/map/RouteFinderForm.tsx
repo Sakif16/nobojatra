@@ -28,7 +28,7 @@ import {
 import { COUNTRY_CONFIG, hasTollInfo } from "@/lib/country-config";
 import { formatLocalDateTime } from "@/lib/trip-time";
 import { useCountry } from "@/components/country/CountryProvider";
-import { buttonVariants } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import Chip from "@/components/ui/chip";
 import SelectField from "@/components/ui/select-field";
 import StatusMessage from "@/components/ui/status-message";
@@ -107,6 +107,10 @@ const GEOLOCATION_MAX_AGE_MS = 60_000;
 // button stays square with the input if the field padding ever changes.
 const cameraButtonClassName =
   "flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground";
+
+// Remove, move up and move down on each stop: WCAG 2.5.8 asks for 24px, and
+// a finger needs about 44px.
+const stopControlClassName = "text-muted-foreground disabled:opacity-30 pointer-coarse:size-11";
 
 /**
  * The earliest and latest times the picker offers, as clock times in the
@@ -468,6 +472,7 @@ export default function RouteFinderForm({
         <div className="relative flex items-stretch">
           <div className="min-w-0 flex-1">
             <PlaceAutocomplete
+              label="Origin"
               placeholder="Enter location"
               className="bg-background/60 pr-20"
               value={originLabel}
@@ -503,6 +508,7 @@ export default function RouteFinderForm({
         <div className="relative flex items-stretch">
           <div className="min-w-0 flex-1">
             <PlaceAutocomplete
+              label="Destination"
               placeholder="Enter destination"
               className="bg-background/60 pr-20"
               value={destinationLabel}
@@ -545,7 +551,7 @@ export default function RouteFinderForm({
           type="button"
           onClick={useCurrentLocation}
           disabled={locating}
-          className="flex items-center gap-1.5 text-sm font-medium text-primary transition-colors hover:text-primary/80 disabled:opacity-50"
+          className="-my-3 flex items-center gap-1.5 py-3 text-sm font-medium text-primary transition-colors hover:text-primary/80 disabled:opacity-50"
         >
           <LocateFixed size={15} />
           {locating ? "Locating…" : "Use current location"}
@@ -555,7 +561,7 @@ export default function RouteFinderForm({
           type="button"
           onClick={swapEnds}
           disabled={!origin && !destination && !originLabel && !destinationLabel}
-          className="flex items-center gap-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-45"
+          className="-my-3 flex items-center gap-1.5 py-3 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-45"
         >
           <ArrowUpDown size={15} />
           <span aria-hidden="true">Swap</span><span className="sr-only">Swap origin and destination</span>
@@ -635,15 +641,16 @@ export default function RouteFinderForm({
               </span>
               <div className="min-w-0 flex-1 basis-40">
                 <PlaceAutocomplete
+                  label={`Stop ${i + 1}`}
+                  appearance="inline"
                   placeholder={`Stop ${i + 1} - search place`}
                   value={stop.label}
                   onChange={(v) => updateStopLabel(i, v)}
                   onSelect={(place) => selectStopPlace(i, place)}
-                  className="border-none bg-transparent px-0 py-0 focus:bg-transparent"
                 />
               </div>
-              <div className="ml-auto flex flex-shrink-0 items-center gap-2">
-                <label className="flex flex-shrink-0 items-center gap-1 rounded-lg border border-border bg-background/50 px-2 py-1 text-xs text-muted-foreground">
+              <div className="ml-auto flex flex-shrink-0 items-center gap-1">
+                <label className="mr-1 flex h-8 flex-shrink-0 items-center gap-1 rounded-lg border border-border bg-background/50 px-2 text-xs text-muted-foreground focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/50 pointer-coarse:h-11">
                   <span>Wait</span>
                   <input
                     type="number"
@@ -653,43 +660,47 @@ export default function RouteFinderForm({
                     onChange={(event) =>
                       updateStopDwell(i, Number(event.target.value))
                     }
-                    className="w-10 bg-transparent text-center text-foreground outline-none"
+                    // The label above draws the focus ring for the whole stepper.
+                    className="w-10 bg-transparent text-center text-foreground focus-visible:outline-none"
                     aria-label={`Wait time at stop ${i + 1}`}
                   />
                   <span>min</span>
                 </label>
-                <button
-                  type="button"
+                {/* 32px targets, 44px on touch screens, side by side so a tap
+                    on "up" cannot land on "down". */}
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => moveStop(i, -1)}
+                  disabled={i === 0}
+                  aria-label={`Move stop ${i + 1} up`}
+                  className={stopControlClassName}
+                >
+                  <ArrowUp aria-hidden="true" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => moveStop(i, 1)}
+                  disabled={i === stops.length - 1}
+                  aria-label={`Move stop ${i + 1} down`}
+                  className={stopControlClassName}
+                >
+                  <ArrowDown aria-hidden="true" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
                   onClick={() => removeStop(i)}
                   aria-label={`Remove stop ${i + 1}`}
-                  className="flex-shrink-0 text-muted-foreground transition-colors hover:text-foreground"
+                  className={stopControlClassName}
                 >
-                  <X size={16} />
-                </button>
-                <div className="flex flex-shrink-0 flex-col gap-1">
-                  <button
-                    type="button"
-                    onClick={() => moveStop(i, -1)}
-                    disabled={i === 0}
-                    className="text-muted-foreground transition-colors hover:text-foreground disabled:opacity-30"
-                    aria-label={`Move stop ${i + 1} up`}
-                  >
-                    <ArrowUp size={14} />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => moveStop(i, 1)}
-                    disabled={i === stops.length - 1}
-                    className="text-muted-foreground transition-colors hover:text-foreground disabled:opacity-30"
-                    aria-label={`Move stop ${i + 1} down`}
-                  >
-                    <ArrowDown size={14} />
-                  </button>
-                </div>
+                  <X aria-hidden="true" />
+                </Button>
               </div>
               {/* Beside the stop it is about, on a line of its own. */}
               {showStopErrors && stop.place === null && (
-                <p role="alert" className="w-full text-xs text-destructive">
+                <p role="alert" className="w-full text-xs text-destructive-text">
                   Choose a place for stop {i + 1} from the suggestions, or remove it.
                 </p>
               )}

@@ -64,7 +64,7 @@ function WeatherDetails({ reading }: { reading: PlaceWeather }) {
       <p className="mt-2 text-xs text-muted-foreground">
         Observed <time dateTime={reading.observedAt}>{formatTripDateTime(reading.observedAt, reading.timeZone, { weekday: false, year: false })}</time>
       </p>
-      <a href="https://openweathermap.org/" target="_blank" rel="noreferrer" className="planner-place-weather-credit mt-0.5 flex w-fit items-center gap-1.5 rounded text-[11px] focus-visible:outline-2 focus-visible:outline-ring">
+      <a href="https://openweathermap.org/" target="_blank" rel="noreferrer" className="planner-place-weather-credit mt-0.5 flex w-fit items-center gap-1.5 rounded text-xs focus-visible:outline-2 focus-visible:outline-ring">
         <Image src="/openweather-logo.png" width={38} height={22} alt="" className="shrink-0" />
         <span>Weather data provided by OpenWeather</span>
       </a>

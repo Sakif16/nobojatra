@@ -71,10 +71,6 @@ export default function AuthLayout({
   return (
     <div className="grid min-h-screen lg:grid-cols-[1.1fr_1fr]">
       <aside className="relative hidden overflow-hidden border-r border-border bg-card lg:flex lg:flex-col lg:justify-between lg:p-12">
-        <div
-          aria-hidden
-          className="absolute inset-0 bg-[radial-gradient(circle_at_20%_15%,color-mix(in_oklch,var(--primary),transparent_86%),transparent_55%)]"
-        />
         <RouteArtwork
           className="pointer-events-none absolute inset-0 size-full opacity-40"
         />

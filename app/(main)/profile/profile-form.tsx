@@ -372,23 +372,23 @@ export default function ProfileForm({ initialUser, initialProfile }: ProfileForm
 
           <div className="space-y-2.5">
             <ListRow staticRow className="border-input bg-secondary/40" leading={<Home className="size-4 text-primary" aria-hidden />} title="Home"
-              meta={<PlaceAutocomplete id="profile-home-place" placeholder="Search for your home address" value={homeRow.placeLabel}
+              meta={<PlaceAutocomplete id="profile-home-place" label="Home address" appearance="inline" placeholder="Search for your home address" value={homeRow.placeLabel}
                 onChange={(v) => setHomeRow((r) => ({ ...r, placeLabel: v, place: placeAfterTextChange(r.place, v) }))}
                 onSelect={(place) => setHomeRow((r) => ({ ...r, place, placeLabel: place.label }))}
-                className="border-none bg-transparent px-0 py-0 focus:bg-transparent" />}
+                />}
               trailing={<span className="flex"><button type="button" onClick={() => document.getElementById("profile-home-place")?.focus()} aria-label="Edit home address" className="cursor-pointer rounded-full p-2 text-muted-foreground hover:bg-muted"><Pencil className="size-4" aria-hidden /></button><button type="button" aria-label="Remove home address" onClick={() => setHomeRow((row) => ({ ...row, placeLabel: "", place: null }))} className="rounded-full p-2 text-muted-foreground hover:bg-muted"><X className="size-4" aria-hidden /></button></span>} />
             <ListRow staticRow className="border-input bg-secondary/40" leading={<Briefcase className="size-4 text-primary" aria-hidden />} title="Work"
-              meta={<PlaceAutocomplete id="profile-work-place" placeholder="Search for your work address" value={workRow.placeLabel}
+              meta={<PlaceAutocomplete id="profile-work-place" label="Work address" appearance="inline" placeholder="Search for your work address" value={workRow.placeLabel}
                 onChange={(v) => setWorkRow((r) => ({ ...r, placeLabel: v, place: placeAfterTextChange(r.place, v) }))}
                 onSelect={(place) => setWorkRow((r) => ({ ...r, place, placeLabel: place.label }))}
-                className="border-none bg-transparent px-0 py-0 focus:bg-transparent" />}
+                />}
               trailing={<span className="flex"><button type="button" onClick={() => document.getElementById("profile-work-place")?.focus()} aria-label="Edit work address" className="cursor-pointer rounded-full p-2 text-muted-foreground hover:bg-muted"><Pencil className="size-4" aria-hidden /></button><button type="button" aria-label="Remove work address" onClick={() => setWorkRow((row) => ({ ...row, placeLabel: "", place: null }))} className="rounded-full p-2 text-muted-foreground hover:bg-muted"><X className="size-4" aria-hidden /></button></span>} />
             {customRows.map((row, index) => <ListRow key={row.key} staticRow className="border-input bg-secondary/40"
               leading={<MapPin className="size-4 text-primary" aria-hidden />}
               title={<input type="text" value={row.label} onChange={(event) => updateCustomLabel(row.key, event.target.value)} placeholder="Label" aria-label="Saved place label" maxLength={40} className="w-full rounded-lg border-none bg-transparent px-1 text-sm font-medium text-foreground outline-none placeholder:text-muted-foreground focus:bg-secondary" />}
-              meta={<PlaceAutocomplete id={`profile-place-${index}`} placeholder="Search for a place" value={row.placeLabel}
+              meta={<PlaceAutocomplete id={`profile-place-${index}`} label={`${row.label.trim() || "Saved place"} address`} appearance="inline" placeholder="Search for a place" value={row.placeLabel}
                 onChange={(v) => setCustomRows((rows) => rows.map((r) => r.key === row.key ? { ...r, placeLabel: v, place: placeAfterTextChange(r.place, v) } : r))}
-                onSelect={(place) => selectCustomPlace(row.key, place)} className="border-none bg-transparent px-0 py-0 focus:bg-transparent" />}
+                onSelect={(place) => selectCustomPlace(row.key, place)} />}
               trailing={<span className="flex"><button type="button" onClick={() => document.getElementById(`profile-place-${index}`)?.focus()} aria-label={`Edit ${row.label || "saved place"}`} className="cursor-pointer rounded-full p-2 text-muted-foreground hover:bg-muted"><Pencil className="size-4" aria-hidden /></button><button type="button" onClick={() => removeCustomRow(row.key)} aria-label={`Remove ${row.label || "saved place"}`} className="rounded-full p-2 text-muted-foreground hover:bg-muted hover:text-foreground"><X size={16} aria-hidden /></button></span>} />)}
           </div>
 
@@ -396,7 +396,7 @@ export default function ProfileForm({ initialUser, initialProfile }: ProfileForm
             type="button"
             onClick={addCustomRow}
             disabled={!canAddCustomRow}
-            className="mt-2.5 text-sm font-medium text-primary transition-colors hover:text-primary/80 disabled:cursor-not-allowed disabled:text-muted-foreground"
+            className="-mt-0.5 -mb-3 py-3 text-sm font-medium text-primary transition-colors hover:text-primary/80 disabled:cursor-not-allowed disabled:text-muted-foreground"
           >
             + Add custom place ({totalSavedRows}/{MAX_SAVED_PLACES})
           </button>
@@ -483,7 +483,7 @@ export default function ProfileForm({ initialUser, initialProfile }: ProfileForm
               </>
             ) : null}
             {deleteError ? (
-              <p role="alert" className="mt-2 text-sm text-destructive">
+              <p role="alert" className="mt-2 text-sm text-destructive-text">
                 {deleteError}
               </p>
             ) : null}

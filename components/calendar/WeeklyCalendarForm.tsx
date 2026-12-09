@@ -71,7 +71,7 @@ export default function WeeklyCalendarForm({ id, savedTripId, tripName, timeZone
           value={time}
           onChange={(event) => { setStatus(null); setTime(event.target.value); }}
           aria-describedby={hintId}
-          className={fieldClassName(false, "w-40 max-w-full text-base sm:text-sm")}
+          className={fieldClassName(false, "w-40 max-w-full")}
         />
         <p id={hintId} className="mt-1 text-xs text-muted-foreground">
           The time where the trip starts ({timeZone.replaceAll("_", " ")}). If the clocks change there, the event keeps this time.

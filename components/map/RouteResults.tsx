@@ -4,6 +4,7 @@ import { useState } from "react";
 import { cn } from "@/lib/utils";
 import {
   type RouteResult,
+  type TrafficLevel,
   type TripTrafficResult,
 } from "@/lib/routing";
 import { AlertTriangle, Clock3, Gauge } from "lucide-react";
@@ -20,6 +21,22 @@ import { COUNTRY_CONFIG } from "@/lib/country-config";
 import Chip from "@/components/ui/chip";
 import ListRow from "@/components/ui/list-row";
 import Pill from "@/components/ui/pill";
+
+// Traffic levels in the palette's status tokens (app/globals.css). Each is
+// shown with its name, so colour is never the only cue.
+const TRAFFIC_TEXT_CLASS: Record<TrafficLevel, string> = {
+  low: "text-status-good",
+  moderate: "text-status-warn",
+  high: "text-status-high",
+  severe: "text-status-bad",
+};
+
+const TRAFFIC_BADGE_CLASS: Record<TrafficLevel, string> = {
+  low: "bg-status-good/15 text-status-good",
+  moderate: "bg-status-warn/15 text-status-warn",
+  high: "bg-status-high/15 text-status-high",
+  severe: "bg-status-bad/15 text-status-bad",
+};
 
 type Props = {
   routes: RouteResult[];
@@ -146,7 +163,7 @@ export default function RouteResults({
                     <span className={sort === "shortest" ? "font-semibold text-foreground" : undefined}>{route.distanceKm} km</span>
                     {" • "}
                     <span className={sort === "fastest" ? "font-semibold text-foreground" : undefined}>{route.durationMin} min</span>
-                    {active && traffic && <span className={cn("ml-1 font-medium", { low: "text-emerald-400", moderate: "text-amber-400", high: "text-orange-400", severe: "text-red-400" }[traffic.totals.congestionLevel])}> • {traffic.totals.congestionLevel} traffic</span>}
+                    {active && traffic && <span className={cn("ml-1 font-medium", TRAFFIC_TEXT_CLASS[traffic.totals.congestionLevel])}> • {traffic.totals.congestionLevel} traffic</span>}
                     {difference && <span className="block">{difference}</span>}
                     {tollLabel && <span className="block">{tollLabel}</span>}
               </>}
@@ -189,7 +206,7 @@ export default function RouteResults({
 
       {/* Not "only one was found": some searches only ask for one. */}
       {hasOneRoute && <p className="px-3 text-xs text-muted-foreground">Only one route is shown for this trip.</p>}
-      {routeSaveMessage && <p role="status" className={cn("px-3 text-xs", routeSaveStatus === "error" ? "text-destructive" : "text-muted-foreground")}>{routeSaveMessage}</p>}
+      {routeSaveMessage && <p role="status" className={cn("px-3 text-xs", routeSaveStatus === "error" ? "text-destructive-text" : "text-muted-foreground")}>{routeSaveMessage}</p>}
       {accessNotes.map((note) => (
         <p key={note} className="flex items-start gap-2 px-3 text-xs text-muted-foreground">
           <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
@@ -242,12 +259,7 @@ function TrafficSummary({
     high: "HIGH",
     severe: "SEVERE",
   }[traffic.totals.congestionLevel];
-  const levelClass = {
-    low: "bg-emerald-400/15 text-emerald-400",
-    moderate: "bg-amber-400/15 text-amber-400",
-    high: "bg-orange-400/15 text-orange-400",
-    severe: "bg-red-400/15 text-red-400",
-  }[traffic.totals.congestionLevel];
+  const levelClass = TRAFFIC_BADGE_CLASS[traffic.totals.congestionLevel];
 
   return (
     <div className="px-3 py-1">
@@ -256,7 +268,7 @@ function TrafficSummary({
           <Gauge className="size-4 text-primary" />
           <p className="text-sm font-medium text-foreground">Live traffic</p>
         </div>
-        <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-semibold", levelClass)}>
+        <span className={cn("rounded-full px-2 py-0.5 text-xs font-semibold", levelClass)}>
           {levelLabel}
         </span>
       </div>

@@ -71,7 +71,7 @@ export default function ResendVerification({
       {message ? (
         <p
           role={failed ? "alert" : "status"}
-          className={failed ? "text-sm text-destructive" : "text-sm text-muted-foreground"}
+          className={failed ? "text-sm text-destructive-text" : "text-sm text-muted-foreground"}
         >
           {message}
         </p>

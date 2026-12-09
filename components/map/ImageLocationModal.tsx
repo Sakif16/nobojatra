@@ -187,7 +187,7 @@ function ImageLocationModalContent({ onClose, onConfirm }: Omit<Props, "open">) 
             </p>
           )}
           {status === "error" && errorMessage && (
-            <p className="text-destructive">{errorMessage}</p>
+            <p className="text-destructive-text">{errorMessage}</p>
           )}
         </div>
 
@@ -195,6 +195,7 @@ function ImageLocationModalContent({ onClose, onConfirm }: Omit<Props, "open">) 
         <div className="mt-3">
           <span className="mb-1.5 block text-sm font-medium text-foreground">Location</span>
           <PlaceAutocomplete
+            label="Location"
             placeholder="Search for the correct location"
             value={locationLabel}
             onChange={(v) => {

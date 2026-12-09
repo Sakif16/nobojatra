@@ -49,7 +49,12 @@ test("place search runs only on text typed into a focused field", () => {
   // outside; searching that re-opened the list and searched on page load.
   assert.match(autocomplete, /!focused \|\| value !== typedValue/);
   assert.match(autocomplete, /setTypedValue\(e\.target\.value\)/);
-  assert.equal(autocomplete.match(/setTypedValue\(null\);\s*onSelect\(/g)?.length, 2);
+  // Saved places and search results are picked through one choose(), by
+  // click or Enter, and it clears the typed text before handing the place on.
+  assert.equal(autocomplete.match(/onSelect\(/g)?.length, 1);
+  assert.match(autocomplete, /function choose\(place: PlaceResult\) \{\s*setTypedValue\(null\);\s*onSelect\(place\);/);
+  assert.equal(autocomplete.match(/choose\(options\[activeOption\]\.place\)/g)?.length, 1);
+  assert.equal(autocomplete.match(/choose\(option\.place\)/g)?.length, 1);
 });
 
 test("Plan Again brings the planner back into view", () => {

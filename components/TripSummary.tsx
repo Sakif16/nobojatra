@@ -140,13 +140,13 @@ function formatMinutes(min: number | null) {
 }
 
 function weatherTone(band: WeatherBand | undefined) {
-  if (band === 'severe') return 'border-destructive/30 bg-destructive/10 text-destructive'
+  if (band === 'severe') return 'border-destructive/30 bg-destructive/10 text-destructive-text'
   if (band === 'moderate') return 'border-primary/30 bg-primary/10 text-primary'
   return 'border-border bg-card text-muted-foreground'
 }
 
 function congestionTone(level: CongestionLevel | undefined) {
-  if (level === 'severe' || level === 'high') return 'border-destructive/30 bg-destructive/10 text-destructive'
+  if (level === 'severe' || level === 'high') return 'border-destructive/30 bg-destructive/10 text-destructive-text'
   if (level === 'moderate') return 'border-primary/30 bg-primary/10 text-primary'
   return 'border-border bg-card text-muted-foreground'
 }
@@ -278,7 +278,7 @@ export default function TripSummary({
                 <Camera className="size-3.5" aria-hidden />
                 Conditions when you saved this plan
               </p>
-              <p className="mt-0.5 text-[11px] text-muted-foreground/80">
+              <p className="mt-0.5 text-xs text-muted-foreground/80">
                 {trip.weather?.kind === 'forecast'
                   ? 'The forecast and traffic as they stood when you saved. The forecast can change before you leave.'
                   : 'A snapshot from the moment you saved — not a live reading, and not a forecast.'}

@@ -75,7 +75,7 @@ export default function CountrySwitcher({ className }: { className?: string }) {
         ))}
       </SelectField>
       {error ? (
-        <p role="alert" className="mt-1 text-xs text-destructive">
+        <p role="alert" className="mt-1 text-xs text-destructive-text">
           {error}
         </p>
       ) : null}

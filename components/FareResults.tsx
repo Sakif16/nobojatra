@@ -173,9 +173,9 @@ function scoreLabel(score: number) {
 // A band nothing was measured for gets no colour: green would read as "safe".
 function riskBadgeClass(band: RiskBand, basis: RiskBasis) {
   if (basis === 'none') return 'border-border bg-muted text-muted-foreground'
-  if (band === 'high') return 'border-destructive/30 bg-destructive/10 text-destructive'
-  if (band === 'moderate') return 'border-primary/30 bg-primary/10 text-primary'
-  return 'border-emerald-400/30 bg-emerald-400/10 text-emerald-400'
+  if (band === 'high') return 'border-status-bad/30 bg-status-bad/10 text-status-bad'
+  if (band === 'moderate') return 'border-status-warn/30 bg-status-warn/10 text-status-warn'
+  return 'border-status-good/30 bg-status-good/10 text-status-good'
 }
 
 // Named for what it was worked out from: without traffic it is a weather risk.
@@ -188,9 +188,9 @@ function riskBadgeLabel(band: RiskBand, basis: RiskBasis) {
 }
 
 function bestForClass(tag: FareRanking['bestFor']) {
-  if (tag === 'Speed') return 'bg-sky-400/15 text-sky-400'
-  if (tag === 'Budget') return 'bg-emerald-400/15 text-emerald-400'
-  if (tag === 'Comfort') return 'bg-violet-400/15 text-violet-400'
+  if (tag === 'Speed') return 'bg-status-info/15 text-status-info'
+  if (tag === 'Budget') return 'bg-status-good/15 text-status-good'
+  if (tag === 'Comfort') return 'bg-accent text-accent-foreground'
   return 'bg-secondary text-secondary-foreground'
 }
 
@@ -483,17 +483,17 @@ export default function FareResults({ tripHistoryId, routeId }: {
                       <span className="block"><span aria-hidden="true">{STARS(v.comfortScore)}</span><span className="sr-only">Comfort rating {v.comfortScore} out of 5</span> · Capacity: {v.maxPassengers}{showRanking && v.ranking ? ` · est. ${v.ranking.adjustedDurationMin} min` : ''}</span>
                       {explanations.get(key) && <span className="mt-1 block text-foreground/80">{explanations.get(key)}</span>}
                       {showRanking && v.ranking && <span className="mt-1 flex flex-wrap gap-1">
-                        <Pill className={cn('border text-[10px]', riskBadgeClass(v.ranking.riskBand, v.ranking.riskBasis))}>{riskBadgeLabel(v.ranking.riskBand, v.ranking.riskBasis)}</Pill>
-                        <Pill className="text-[10px]">Score {scoreLabel(v.ranking.score)}</Pill>
-                        {v.ranking.bestFor && <Pill className={cn('text-[10px]', bestForClass(v.ranking.bestFor))}>Best for {v.ranking.bestFor}{isFiltered ? ' of those shown' : ''}</Pill>}
-                        {v.ranking.pros.map((pro) => <Pill key={`pro-${pro}`} className="bg-emerald-400/10 text-[10px] text-emerald-400">+ {pro}</Pill>)}
-                        {v.ranking.cons.map((con) => <Pill key={`con-${con}`} className="bg-destructive/10 text-[10px] text-destructive">− {con}</Pill>)}
+                        <Pill className={cn('border text-xs', riskBadgeClass(v.ranking.riskBand, v.ranking.riskBasis))}>{riskBadgeLabel(v.ranking.riskBand, v.ranking.riskBasis)}</Pill>
+                        <Pill className="text-xs">Score {scoreLabel(v.ranking.score)}</Pill>
+                        {v.ranking.bestFor && <Pill className={cn('text-xs', bestForClass(v.ranking.bestFor))}>Best for {v.ranking.bestFor}{isFiltered ? ' of those shown' : ''}</Pill>}
+                        {v.ranking.pros.map((pro) => <Pill key={`pro-${pro}`} className="bg-status-good/10 text-xs text-status-good">+ {pro}</Pill>)}
+                        {v.ranking.cons.map((con) => <Pill key={`con-${con}`} className="bg-status-bad/10 text-xs text-status-bad">− {con}</Pill>)}
                       </span>}
                       {v.fareSourceNote && <span className="mt-1 block">{v.fareSourceNote}</span>}
                       {v.weatherRestricted && v.restrictionReason && <span className="mt-1 block text-primary">{v.restrictionReason}</span>}
                       {adjustmentLabel && <span className="mt-1 block text-primary">{adjustmentLabel}</span>}
                     </>}
-                    trailing={<span className="block text-right"><span className="block text-sm font-semibold tabular-nums text-foreground">{formatFare(v.fare.low, v.fare.high, country)}</span>{getFareSourceLabel(v.fareSource) && <span className="block text-[10px] text-muted-foreground">{getFareSourceLabel(v.fareSource)}</span>}</span>}
+                    trailing={<span className="block text-right"><span className="block text-sm font-semibold tabular-nums text-foreground">{formatFare(v.fare.low, v.fare.high, country)}</span>{getFareSourceLabel(v.fareSource) && <span className="block text-xs text-muted-foreground">{getFareSourceLabel(v.fareSource)}</span>}</span>}
                   />
                 })}
               </div>
@@ -520,12 +520,12 @@ export default function FareResults({ tripHistoryId, routeId }: {
             overlayReserve={selectedOption ? MAP_OVERLAY_RESERVE : null} />
         ) : <div className="flex h-full items-center justify-center bg-muted text-sm text-muted-foreground">{loading ? 'Loading map…' : failure ? 'The map could not be loaded.' : 'Map unavailable for this trip.'}</div>}
         overlay={selectedOption && <section aria-label="Selected fare details" className="planner-fade-up">
-          <Panel className="bg-card/95 shadow-lg backdrop-blur">
+          <Panel className="bg-card shadow-lg">
             <h2 className="text-base font-semibold text-foreground">{selectedOption.displayName}</h2>
             <p className="mt-1 text-lg font-semibold tabular-nums text-foreground">{formatFare(selectedOption.fare.low, selectedOption.fare.high, country)}</p>
             {getFareSourceLabel(selectedOption.fareSource) && <p className="mt-1 text-xs text-muted-foreground">{getFareSourceLabel(selectedOption.fareSource)}</p>}
             {showRanking && selectedOption.ranking && <p className="mt-3 text-sm font-medium text-foreground">{selectedOption.ranking.closeCall ? 'Close call' : isFiltered ? `#${selectedOption.ranking.rank} of the ${shown.length} shown` : `#${selectedOption.ranking.rank} overall`} · Score {scoreLabel(selectedOption.ranking.score)} / 100</p>}
-            {confirmError && <p role="alert" className="mt-3 text-xs text-destructive">{confirmError}</p>}
+            {confirmError && <p role="alert" className="mt-3 text-xs text-destructive-text">{confirmError}</p>}
             <button type="button" onClick={handleConfirm} disabled={confirming} className={buttonVariants({ size: 'form', className: 'mt-4' })}>{confirming ? 'Saving…' : 'Save plan'}</button>
             <p className="mt-2 text-center text-xs text-muted-foreground">This saves your choice. It does not book a ride.</p>
           </Panel>

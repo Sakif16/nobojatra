@@ -25,7 +25,7 @@ export default async function Navbar() {
 
   if (!session) {
     return (
-      <header className="sticky top-0 z-40 h-(--app-header-height) border-b border-border bg-background/95 backdrop-blur-xl">
+      <header className="sticky top-0 z-40 h-(--app-header-height) border-b border-border bg-background">
         <div className="flex h-full w-full items-center justify-between px-4 sm:px-6">
           <Wordmark />
           <div className="flex items-center gap-3">
@@ -50,7 +50,7 @@ export default async function Navbar() {
   }
 
   return (
-    <header className="sticky top-0 z-40 h-(--app-header-height) border-b border-border bg-background/95 backdrop-blur-xl">
+    <header className="sticky top-0 z-40 h-(--app-header-height) border-b border-border bg-background">
       <div className="flex h-full w-full items-center gap-2 px-4 sm:gap-4 sm:px-6 lg:gap-6">
         <Wordmark />
 

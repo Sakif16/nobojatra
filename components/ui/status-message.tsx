@@ -11,7 +11,7 @@ import { AlertCircle, CheckCircle2, Info } from "lucide-react";
  * reader is next idle. The look goes with the tone.
  */
 const TONE_STYLES = {
-  error: "bg-destructive/10 text-destructive",
+  error: "bg-destructive/10 text-destructive-text",
   info: "border border-border bg-muted/60 text-muted-foreground",
   success: "border border-primary/30 bg-primary/10 text-primary",
 } as const;
