@@ -19,6 +19,7 @@ test("real auth recovers session reads and enforces cookie and password security
         ...options, emailAndPassword: { ...options.emailAndPassword, sendResetPassword: async ({ token }) => { resetToken = token; } },
       }) },
       "better-auth/api": requirePackage("better-auth/api"),
+      mongodb: {},
       mongoose: { connection: {} },
       "better-auth/adapters/mongodb": { mongodbAdapter: () => memoryAdapter(database) },
       "@/lib/account-cleanup": { deleteAccountData: async () => ({}) },
@@ -86,6 +87,46 @@ test("real auth recovers session reads and enforces cookie and password security
       assert.equal(response.status, 401);
     }
     assert.equal(throttled, true);
+  } finally {
+    for (const key of Object.keys(values)) {
+      if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key];
+    }
+  }
+});
+
+// Better Auth's own MongoDB adapter asks for its collections while it starts,
+// which on a server that has just woken is before the database has connected.
+// Its setup runs once, so a failure there broke every page until a restart.
+test("auth that starts before the database has connected still works", async () => {
+  const saved = {};
+  const values = { MONGODB_URI: "mongodb://localhost:27017", BETTER_AUTH_SECRET: "offline-test-secret-that-is-at-least-32-characters", BETTER_AUTH_URL: "https://demo.example" };
+  for (const key of Object.keys(values)) { saved[key] = process.env[key]; process.env[key] = values[key]; }
+  try {
+    const indexed = new Set();
+    const db = { collection: (name) => ({
+      createIndex: async () => { indexed.add(name); },
+      listIndexes: () => ({ toArray: async () => [] }),
+    }) };
+    const connection = {};
+    let connect;
+    const connected = new Promise((resolve) => { connect = () => { connection.db = db; resolve(); }; });
+    const { auth } = load("lib/auth.ts", {
+      "better-auth": requirePackage("better-auth"),
+      "better-auth/api": requirePackage("better-auth/api"),
+      "better-auth/adapters/mongodb": requirePackage("better-auth/adapters/mongodb"),
+      mongodb: requirePackage("mongodb"),
+      mongoose: { connection },
+      "@/lib/account-cleanup": { deleteAccountData: async () => ({}) },
+      "@/lib/mongodb": () => connected,
+    });
+
+    // A signed-out visitor, before the connection is made.
+    assert.equal(await auth.api.getSession({ headers: new Headers() }), null);
+    assert.equal(indexed.size, 0);
+
+    connect();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.ok(indexed.has("user") && indexed.has("session"), "the indexes are created once connected");
   } finally {
     for (const key of Object.keys(values)) {
       if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key];
