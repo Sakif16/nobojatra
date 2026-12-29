@@ -52,6 +52,7 @@ function loadAuth(extraEnv = {}) {
         createAuthMiddleware: (fn) => fn,
         getSessionFromCtx: async (ctx) => ctx.testSession,
       },
+      mongodb: {},
       mongoose: { connection: {} },
       "better-auth/adapters/mongodb": { mongodbAdapter: () => ({}) },
       "@/lib/account-cleanup": { deleteAccountData: async () => ({}) },

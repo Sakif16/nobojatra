@@ -1,7 +1,7 @@
 import { isEmailConfigured, isEmailVerificationRequired, sendPasswordResetEmail, sendVerificationEmail } from "@/lib/email";
 import { betterAuth, type BetterAuthOptions, type DBAdapter } from "better-auth";
 import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
-import type { Db, MongoClient } from "mongodb";
+import { MongoNetworkError, type Db, type MongoClient } from "mongodb";
 import mongoose from "mongoose";
 import { mongodbAdapter } from "better-auth/adapters/mongodb";
 import { isConfigured } from "@/lib/env";
@@ -16,11 +16,43 @@ const RESET_PASSWORD_TOKEN_TTL_SECONDS = 60 * 60;
 // one pool rather than two. The connection is made on first use, after this
 // file has loaded, so these look it up each time. They are all the parts of the
 // driver that Better Auth's adapter calls.
+function openCollection(name: string) {
+  const { db } = mongoose.connection;
+  if (!db) throw new Error("The database is not connected.");
+  return db.collection(name);
+}
+
+async function connectForIndexes() {
+  try {
+    await connectMongoDB();
+  } catch (cause) {
+    // The one kind of failure after which the adapter tries its indexes again.
+    throw new MongoNetworkError("The database could not be reached.", { cause: cause as Error });
+  }
+}
+
 const authDb = {
   collection: (name: string) => {
-    const { db } = mongoose.connection;
-    if (!db) throw new Error("The database is not connected.");
-    return db.collection(name);
+    if (mongoose.connection.db) return openCollection(name);
+
+    // The adapter asks for its collections while Better Auth is starting, to
+    // create their indexes, and that is often before the database has
+    // connected. Throwing here would fail Better Auth's setup, which it never
+    // repeats, so every page would fail until the server restarted. The index
+    // calls wait for the connection instead. Everything else goes through
+    // withMongoConnection(), so it always finds the real collection.
+    return {
+      createIndex: async (...args: Parameters<ReturnType<typeof openCollection>["createIndex"]>) => {
+        await connectForIndexes();
+        return openCollection(name).createIndex(...args);
+      },
+      listIndexes: () => ({
+        toArray: async () => {
+          await connectForIndexes();
+          return openCollection(name).listIndexes().toArray();
+        },
+      }),
+    };
   },
 } as unknown as Db;
 const authClient = {
