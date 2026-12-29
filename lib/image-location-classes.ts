@@ -6,7 +6,7 @@
 // specified — shown verbatim in the location input field.
 import type { PlaceResult } from "@/lib/geocode";
 
-export const IMAGE_LOCATION_CLASSES: Record<string, PlaceResult> = {
+const IMAGE_LOCATION_CLASSES: Record<string, PlaceResult> = {
   bracu_campus: {
     label:
       "ব্র্যাক বিশ্ববিদ্যালয়, ডিআইটি রোড, মেরুল বাড্ডা, গুলশান, ঢাকা, ঢাকা মহানগর, ঢাকা জেলা, ঢাকা বিভাগ, 1212, বাংলাদেশ",

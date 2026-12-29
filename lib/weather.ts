@@ -2,11 +2,12 @@ import "server-only";
 import { isConfigured } from "@/lib/env";
 
 import { ProviderBudgetError, spendProviderBudget } from "@/lib/provider-budget";
+import { createLoadingCache } from "@/lib/ttl-cache";
 
 const DEFAULT_OPENWEATHER_BASE_URL = "https://api.openweathermap.org/data/2.5";
 const WEATHER_CACHE_TTL_MS = 10 * 60 * 1000;
 const WEATHER_COORDINATE_PRECISION = 3;
-const WEATHER_CACHE_SCHEMA_VERSION = 5;
+const WEATHER_CACHE_MAX_ENTRIES = 500;
 // A forecast is revised a few times a day, so it can be kept longer than a
 // current reading, and one download covers every departure at that point.
 const FORECAST_CACHE_TTL_MS = 30 * 60 * 1000;
@@ -20,7 +21,7 @@ const FORECAST_MATCH_TOLERANCE_MS = FORECAST_STEP_HOURS * 60 * 60 * 1000;
 const OPENWEATHER_TIMEOUT_MS = 5_000;
 const METERS_PER_SECOND_TO_KMH = 3.6;
 
-export type WeatherSeverityBand = "low" | "moderate" | "severe";
+type WeatherSeverityBand = "low" | "moderate" | "severe";
 
 export type WeatherPoint = {
   lat: number;
@@ -32,7 +33,7 @@ export type WeatherPoint = {
  * The two look identical as numbers and mean different things: a current
  * reading says nothing about a trip on Friday, and a forecast is a prediction.
  */
-export type WeatherKind = "current" | "forecast";
+type WeatherKind = "current" | "forecast";
 
 export type NormalizedWeather = {
   kind: WeatherKind;
@@ -52,21 +53,15 @@ export type NormalizedWeather = {
   cachedAt: string;
 };
 
-export type WeatherVehicleInput = {
+type WeatherVehicleInput = {
   provider: string;
   vehicleType: string;
 };
 
-export type WeatherVehicleRestriction = {
+type WeatherVehicleRestriction = {
   weatherRestricted: boolean;
   weatherBlocked: boolean;
   restrictionReason: string | null;
-};
-
-type WeatherCacheEntry = {
-  schemaVersion: number;
-  expiresAt: number;
-  data: NormalizedWeather;
 };
 
 type OpenWeatherPrecipitation = {
@@ -77,11 +72,6 @@ type OpenWeatherPrecipitation = {
 
 type OpenWeatherForecastResponse = {
   list?: OpenWeatherCurrentResponse[];
-};
-
-type ForecastCacheEntry = {
-  expiresAt: number;
-  entries: NormalizedWeather[];
 };
 
 type OpenWeatherCurrentResponse = {
@@ -101,10 +91,17 @@ type OpenWeatherCurrentResponse = {
   snow?: OpenWeatherPrecipitation;
 };
 
-const weatherCache = new Map<string, WeatherCacheEntry>();
-const forecastCache = new Map<string, ForecastCacheEntry>();
+// Two requests for the same place at once share one lookup.
+const weatherCache = createLoadingCache<NormalizedWeather>({
+  ttlMs: WEATHER_CACHE_TTL_MS,
+  maxEntries: WEATHER_CACHE_MAX_ENTRIES,
+});
+const forecastCache = createLoadingCache<NormalizedWeather[]>({
+  ttlMs: FORECAST_CACHE_TTL_MS,
+  maxEntries: WEATHER_CACHE_MAX_ENTRIES,
+});
 
-export class WeatherServiceError extends Error {
+class WeatherServiceError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "WeatherServiceError";
@@ -141,26 +138,8 @@ function getCacheKey({ lat, lng }: WeatherPoint) {
   ].join(":");
 }
 
-function cleanupWeatherCache(now: number) {
-  for (const [key, entry] of weatherCache.entries()) {
-    if (entry.expiresAt <= now) {
-      weatherCache.delete(key);
-    }
-  }
-}
-
 function toFiniteNumber(value: unknown) {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-
-function isCompleteNormalizedWeather(value: NormalizedWeather) {
-  return (
-    Number.isFinite(value.temperatureCelsius) &&
-    Number.isFinite(value.precipitationMmPerHour) &&
-    Number.isFinite(value.windKmh) &&
-    Number.isFinite(value.severityScore) &&
-    (value.visibilityMeters === null || Number.isFinite(value.visibilityMeters))
-  );
 }
 
 function getPrecipitationMmPerHour(value: OpenWeatherPrecipitation | undefined) {
@@ -179,7 +158,7 @@ function clampSeverityScore(score: number) {
   return Math.min(10, Math.max(0, Math.round(score * 10) / 10));
 }
 
-export function getPrecipitationSeverityScore(mmPerHour: number) {
+function getPrecipitationSeverityScore(mmPerHour: number) {
   if (mmPerHour <= 0) return 0;
   if (mmPerHour <= 2) return 2;
   if (mmPerHour <= 7.5) return 5;
@@ -187,14 +166,14 @@ export function getPrecipitationSeverityScore(mmPerHour: number) {
   return 10;
 }
 
-export function getWindSeverityScore(kmh: number) {
+function getWindSeverityScore(kmh: number) {
   if (kmh < 15) return 0;
   if (kmh <= 30) return 3;
   if (kmh <= 45) return 6;
   return 9;
 }
 
-export function getVisibilitySeverityScore(visibilityMeters: number | null) {
+function getVisibilitySeverityScore(visibilityMeters: number | null) {
   if (visibilityMeters === null) return 0;
   if (visibilityMeters > 5000) return 0;
   if (visibilityMeters >= 2000) return 3;
@@ -202,7 +181,7 @@ export function getVisibilitySeverityScore(visibilityMeters: number | null) {
   return 9;
 }
 
-export function getWeatherSeverityBand(score: number): WeatherSeverityBand {
+function getWeatherSeverityBand(score: number): WeatherSeverityBand {
   if (score >= 7) return "severe";
   if (score >= 3.5) return "moderate";
   return "low";
@@ -387,20 +366,10 @@ export async function fetchWeatherForPoint(
   }
 
   const now = Date.now();
-  cleanupWeatherCache(now);
+  return weatherCache.load(getCacheKey(point), () => requestCurrentWeather(point, now), now);
+}
 
-  const cacheKey = getCacheKey(point);
-  const cached = weatherCache.get(cacheKey);
-
-  if (
-    cached &&
-    cached.schemaVersion === WEATHER_CACHE_SCHEMA_VERSION &&
-    cached.expiresAt > now &&
-    isCompleteNormalizedWeather(cached.data)
-  ) {
-    return cached.data;
-  }
-
+async function requestCurrentWeather(point: WeatherPoint, now: number): Promise<NormalizedWeather> {
   const apiKey = getOpenWeatherApiKey();
 
   if (!apiKey) {
@@ -457,27 +426,14 @@ export async function fetchWeatherForPoint(
     throw new WeatherServiceError("OpenWeatherMap response was not valid JSON.");
   }
 
-  const weather = normalizeWeatherResponse(payload, new Date(now));
-
-  weatherCache.set(cacheKey, {
-    schemaVersion: WEATHER_CACHE_SCHEMA_VERSION,
-    expiresAt: now + WEATHER_CACHE_TTL_MS,
-    data: weather,
-  });
-
-  return weather;
+  return normalizeWeatherResponse(payload, new Date(now));
 }
 
-async function fetchForecastEntries(point: WeatherPoint, now: number) {
-  for (const [key, entry] of forecastCache.entries()) {
-    if (entry.expiresAt <= now) forecastCache.delete(key);
-  }
+function fetchForecastEntries(point: WeatherPoint, now: number) {
+  return forecastCache.load(getCacheKey(point), () => requestForecastEntries(point, now), now);
+}
 
-  const cacheKey = getCacheKey(point);
-  const cached = forecastCache.get(cacheKey);
-
-  if (cached) return cached.entries;
-
+async function requestForecastEntries(point: WeatherPoint, now: number): Promise<NormalizedWeather[]> {
   const apiKey = getOpenWeatherApiKey();
 
   if (!apiKey) {
@@ -531,7 +487,7 @@ async function fetchForecastEntries(point: WeatherPoint, now: number) {
   }
 
   const fetchedAt = new Date(now);
-  const entries = (Array.isArray(payload.list) ? payload.list : []).flatMap((entry) => {
+  return (Array.isArray(payload.list) ? payload.list : []).flatMap((entry) => {
     try {
       const weather = normalizeWeatherResponse(entry, fetchedAt, "forecast");
       return weather.forecastFor ? [weather] : [];
@@ -540,10 +496,6 @@ async function fetchForecastEntries(point: WeatherPoint, now: number) {
       return [];
     }
   });
-
-  forecastCache.set(cacheKey, { expiresAt: now + FORECAST_CACHE_TTL_MS, entries });
-
-  return entries;
 }
 
 /**

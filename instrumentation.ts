@@ -39,11 +39,19 @@ export function register() {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
 
   // `next build` loads this file too, and CI builds with placeholders only.
-  if (process.env.NEXT_PHASE !== "phase-production-build") {
-    checkStartupEnvironment();
-  }
+  const building = process.env.NEXT_PHASE === "phase-production-build";
+  if (!building) checkStartupEnvironment();
 
-  if (process.env.NODE_ENV === "production") return;
+  if (process.env.NODE_ENV === "production") {
+    // Checked again here so the Edge bundle leaves the import out. Not awaited:
+    // Next holds every request until register() finishes.
+    if (process.env.NEXT_RUNTIME === "nodejs" && !building) {
+      void import("@/lib/open-connections")
+        .then(({ openDatabaseConnection }) => openDatabaseConnection())
+        .catch(() => {});
+    }
+    return;
+  }
 
   const getBuiltinModule = (process as ProcessWithBuiltinModule)
     .getBuiltinModule;

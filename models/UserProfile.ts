@@ -30,7 +30,6 @@ const UserProfileSchema = new Schema(
       type: String,
       required: true,
       unique: true,
-      index: true,
     },
     defaultTravelPriority: {
       type: String,

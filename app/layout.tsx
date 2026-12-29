@@ -3,7 +3,6 @@ import localFont from "next/font/local";
 import OfflineBar from "@/components/layout/OfflineBar";
 import { connection } from "next/server";
 import "./globals.css";
-import "leaflet/dist/leaflet.css";
 
 // Inter's Latin variable font, kept in the repository (app/fonts, with its
 // licence) instead of fetched from Google Fonts. next/font/google downloads the

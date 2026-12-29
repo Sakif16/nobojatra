@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { ImageUp, Loader2, X } from "lucide-react";
 import PlaceAutocomplete from "./PlaceAutocomplete";
 import { buttonVariants } from "@/components/ui/button";
-import { classifyLocationImage, type LocationPrediction } from "@/lib/image-classifier";
+import { classifyLocationImage, preloadLocationModel, type LocationPrediction } from "@/lib/image-classifier";
 import { resolveLocationClass, MIN_CONFIDENCE } from "@/lib/image-location-classes";
 import type { PlaceResult } from "@/lib/geocode";
 import { cn } from "@/lib/utils";
@@ -41,6 +41,8 @@ function ImageLocationModalContent({ onClose, onConfirm }: Omit<Props, "open">) 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
   const objectUrlRef = useRef<string | null>(null);
+
+  useEffect(() => preloadLocationModel(), []);
 
   // Revoke the object URL when it's replaced or the modal unmounts, so
   // repeated uploads don't leak memory
@@ -159,7 +161,11 @@ function ImageLocationModalContent({ onClose, onConfirm }: Omit<Props, "open">) 
           type="file"
           accept="image/*"
           className="hidden"
-          onChange={(e) => handleFile(e.target.files?.[0])}
+          onChange={(e) => {
+            handleFile(e.target.files?.[0]);
+            // Otherwise choosing the same photo again, to retry, does nothing.
+            e.target.value = "";
+          }}
         />
 
         {/* Status line */}

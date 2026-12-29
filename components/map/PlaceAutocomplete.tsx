@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { MapPin } from "lucide-react";
 import { useCountry } from "@/components/country/CountryProvider";
-import { PLACE_SEARCH_FALLBACK, searchPlaces, type PlaceResult } from "@/lib/geocode";
+import { getRecentPlaces, PLACE_SEARCH_FALLBACK, searchPlaces, type PlaceResult } from "@/lib/geocode";
 import { toRequestFailure } from "@/lib/request-error";
 import { cn } from "@/lib/utils";
 
@@ -122,7 +122,8 @@ export default function PlaceAutocomplete({
         // A replaced request leaves the spinner to the one that replaced it.
         if (!request.signal.aborted) setLoading(false);
       }
-    }, 300);
+      // Nothing to wait for when the answer is already here.
+    }, getRecentPlaces(value, country) ? 0 : 300);
 
     return () => {
       if (debounceRef.current) clearTimeout(debounceRef.current);

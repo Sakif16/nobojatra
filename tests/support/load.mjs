@@ -46,6 +46,7 @@ export function load(relativePath, mocks = {}, extra = "") {
       module: ts.ModuleKind.CommonJS,
       target: ts.ScriptTarget.ES2022,
       esModuleInterop: true,
+      jsx: ts.JsxEmit.ReactJSX,
     },
   }).outputText;
   const loadedModule = { exports: {} };

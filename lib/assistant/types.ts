@@ -7,7 +7,7 @@ import type { TrafficLevel } from "@/lib/routing";
  * Client-safe: no server imports. See docs/AI_ASSISTANT_PLAN.md.
  */
 
-export type AssistantRole = "user" | "assistant";
+type AssistantRole = "user" | "assistant";
 
 export type AssistantMessage = { role: AssistantRole; content: string };
 
@@ -39,18 +39,6 @@ export type AssistantContext = {
   /** Places chosen or found in this chat, keyed by the lower-cased name. */
   resolvedPlaces?: Record<string, ResolvedPlace>;
   currentTrip?: CurrentTrip | null;
-};
-
-/** One message from the panel. History and context are the server's. */
-export type AssistantRequest = {
-  conversationId?: string;
-  message: string;
-  /** A place the user picked from chips, for the query it answers. */
-  pick?: { query: string; place: ResolvedPlace };
-  /** The pending place question that the user chose to answer in the composer. */
-  answerPlace?: string;
-  /** A trip from an earlier card in this chat, to work on again (Refresh). */
-  focusTrip?: { tripHistoryId: string; routeId: string };
 };
 
 /** A next step offered under an answer. `fill` puts the text in the box instead of sending it. */

@@ -6,7 +6,7 @@ import { readJson, UnexpectedResponseError } from "@/lib/read-json";
  * connection read "Trip not found", and a network error could reach the user
  * as the browser's own "Failed to fetch".
  */
-export type RequestFailureKind =
+type RequestFailureKind =
   | "offline"
   | "signed_out"
   | "not_found"
@@ -84,7 +84,7 @@ function getRequestId(response: Response, payload: unknown): string | null {
 }
 
 /** Describes an answer that was not a success. `payload` is its JSON, if it had any. */
-export function describeResponse(response: Response, payload: unknown, fallback: string): RequestFailure {
+function describeResponse(response: Response, payload: unknown, fallback: string): RequestFailure {
   const message = appMessage(payload);
   const requestId = getRequestId(response, payload);
 

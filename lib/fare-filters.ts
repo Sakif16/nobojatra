@@ -27,7 +27,7 @@ export type FareView = {
   filters: FareFilters;
 };
 
-export type FilterableRide = {
+type FilterableRide = {
   provider: string;
   comfortScore: number;
   weatherRestricted?: boolean;
@@ -42,8 +42,8 @@ export type FilterChoices = {
   hideCautions: boolean;
 };
 
-export const HIGH_COMFORT = 4;
-export const DEFAULT_SORT: FareSort = "fare";
+const HIGH_COMFORT = 4;
+const DEFAULT_SORT: FareSort = "fare";
 
 export const NO_FILTERS: FareFilters = {
   providers: [],

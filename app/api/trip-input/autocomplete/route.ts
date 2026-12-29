@@ -1,8 +1,9 @@
 import { auth } from "@/lib/auth";
 import { resolveCountry } from "@/lib/country-config";
-import { reportFailure } from "@/lib/error-reporting";
+import { reportFailure, withRequestLogging } from "@/lib/error-reporting";
 import { fetchPlaceSuggestions, PlaceSuggestionError, type PlaceSuggestion } from "@/lib/place-suggestions";
 import { createRateLimiter, getRateLimitHeaders } from "@/lib/rate-limit";
+import { createSharedRequests } from "@/lib/shared-requests";
 import { createTtlCache } from "@/lib/ttl-cache";
 import { MIN_AUTOCOMPLETE_QUERY_LENGTH } from "@/lib/trip-input";
 import { NextRequest, NextResponse } from "next/server";
@@ -11,8 +12,8 @@ import { NextRequest, NextResponse } from "next/server";
 // that searches for a place already requires a session. The limit is per
 // account rather than per IP: an address can be claimed in a header, an
 // account cannot. lib/place-suggestions adds the server-wide ceiling and the
-// daily budget on top. A whole name looked up once, as the assistant does, is
-// /api/trip-input/place-search.
+// daily budget on top. The assistant looks a whole name up once instead, with
+// lib/place-search.
 const checkUserRateLimit = createRateLimiter({ windowMs: 60_000, max: 30 });
 
 // Typing "Dhanmondi" and deleting a letter asks for "Dhanmond" twice, and
@@ -23,9 +24,13 @@ const placeCache = createTtlCache<PlaceSuggestion[]>({
   maxEntries: 500,
 });
 
+// Two people typing the same thing at once share one search, and a search is
+// dropped once everyone waiting for it has typed something else.
+const shareSearch = createSharedRequests<PlaceSuggestion[]>();
+
 const MAX_QUERY_LENGTH = 120;
 
-export async function GET(req: NextRequest) {
+async function handleGet(req: NextRequest) {
   const session = await auth.api.getSession({ headers: req.headers });
 
   if (!session) {
@@ -82,15 +87,20 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const data = await fetchPlaceSuggestions(query, country);
-
-    placeCache.set(cacheKey, data);
+    const data = await shareSearch(cacheKey, async (signal) => {
+      const found = await fetchPlaceSuggestions(query, country, signal);
+      placeCache.set(cacheKey, found);
+      return found;
+    }, req.signal);
 
     return NextResponse.json(
       { success: true, data },
       { headers: { ...getRateLimitHeaders(rateLimit), "X-Place-Cache": "MISS" } },
     );
   } catch (error) {
+    // Nobody is waiting for this answer any more, so nothing failed.
+    if (req.signal.aborted) return new NextResponse(null, { status: 499 });
+
     reportFailure("place_suggestions", "heigit", error);
 
     if (error instanceof PlaceSuggestionError) {
@@ -109,3 +119,5 @@ export async function GET(req: NextRequest) {
     );
   }
 }
+
+export const GET = withRequestLogging("place-suggestions", "heigit", handleGet);

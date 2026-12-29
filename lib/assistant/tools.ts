@@ -7,7 +7,6 @@ import {
   lookupPlace,
   modelPlaceName,
   normalizePlaceQuery,
-  type PlaceLookup,
   type PlaceResolution,
   type SavedPlace,
   type SearchResult,
@@ -36,14 +35,14 @@ import type {
 
 /**
  * Planning a trip records it in trip history exactly as the planner form
- * does. Saving a plan uses the same endpoint as the planner's Save plan button.
+ * does. Saving a plan does the same as the planner's Save plan button.
  *
  * Every number the user sees — distances, times, fares, ranks — comes from the
- * app's own endpoints, reached through `ToolDeps`. The model only gets a short
+ * app's own planning, pricing and saving, reached through `ToolDeps`. The model only gets a short
  * summary to talk about; the full detail goes to the client as a card.
  */
 
-export type EndpointResult = { status: number; body: unknown };
+type EndpointResult = { status: number; body: unknown };
 
 export type ToolDeps = {
   searchPlaces: (query: string, country?: CountryCode) => Promise<{ ok: true; results: SearchResult[] } | { ok: false; message: string }>;
@@ -53,7 +52,7 @@ export type ToolDeps = {
   information: InformationSources;
 };
 
-export type ToolState = {
+type ToolState = {
   resolvedPlaces: Record<string, ResolvedPlace>;
   currentTrip: CurrentTrip | null;
 };
@@ -166,7 +165,7 @@ function finished(message: string): ToolOutcome {
 }
 
 /** "2026-11-17T09:00" → "Tue 17 Nov, 9:00 am", read as the wall-clock time it is. */
-export function formatLeaveAt(leaveAt: string) {
+function formatLeaveAt(leaveAt: string) {
   if (!LOCAL_TIME.test(leaveAt)) return null;
   const [date, time] = leaveAt.split("T");
   const [year, month, day] = date.split("-").map(Number);
@@ -427,19 +426,17 @@ async function planTrip(plan: PlanArgs, context: ToolContext, overview = false):
   const resolved: ResolvedPlace[] = [];
   const guessedPlaces: TripCard["guessedPlaces"] = [];
 
-  // Look every place up first (one search each, one after another), so each
-  // can then be decided with the trip's other places as its neighbourhood.
-  const lookups: PlaceLookup[] = [];
-  for (const { query } of wanted) {
-    if (context.signal?.aborted) throw new AssistantStopped();
-    const looked = await lookupPlace(query, {
-      resolvedPlaces: context.state.resolvedPlaces,
-      savedPlaces: context.savedPlaces,
-      search: context.deps.searchPlaces,
-    });
-    if (looked.status === "error") return errorOutcome(looked.message);
-    lookups.push(looked);
-  }
+  // Look every place up first, together, so each can then be decided with the
+  // trip's other places as its neighbourhood. lib/nominatim spaces the searches.
+  if (context.signal?.aborted) throw new AssistantStopped();
+  const lookups = await Promise.all(wanted.map(({ query }) => lookupPlace(query, {
+    resolvedPlaces: context.state.resolvedPlaces,
+    savedPlaces: context.savedPlaces,
+    search: context.deps.searchPlaces,
+  })));
+  if (context.signal?.aborted) throw new AssistantStopped();
+  const failed = lookups.find((looked) => looked.status === "error");
+  if (failed) return errorOutcome(failed.message);
   const tripPoints = context.state.currentTrip
     ? [context.state.currentTrip.origin, ...context.state.currentTrip.stops, context.state.currentTrip.destination]
     : [];

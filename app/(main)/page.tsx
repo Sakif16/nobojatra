@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
+import { after } from "next/server";
 import AuthedHome from "@/components/home/AuthedHome";
 import { resolveCountry } from "@/lib/country-config";
+import { wakePathao } from "@/lib/fare-providers";
 import { getRequestProfile, getRequestSession } from "@/lib/request-context";
 import type { RouteFormValues } from "@/components/map/RouteFinderForm";
 import { getSavedTrip } from "@/lib/saved-trips";
@@ -34,6 +36,9 @@ export default async function Home({
   // they only make sense in the country being planned in.
   const profile = await getRequestProfile(session.user.id);
   const country = resolveCountry((profile as { country?: unknown } | null)?.country);
+
+  // Pathao only prices trips in Bangladesh.
+  if (country === "BD") after(wakePathao);
 
   // "Plan this trip" on the saved-trips page links here with the trip's id. A
   // past search's id comes with the route to restore, or alone ("Plan again"

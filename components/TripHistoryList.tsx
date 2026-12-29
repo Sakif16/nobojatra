@@ -3,14 +3,14 @@
 import { ArrowRight, CalendarClock, ChevronRight, MapPin, X } from 'lucide-react'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { COUNTRY_CONFIG, formatAmount, formatFare, type CountryCode } from '@/lib/country-config'
 import type { RecentTrip, TripHistoryActivityData } from '@/lib/trip-history'
 import { readHistoryLocation, writeHistoryLocation, type HistoryLocation, type HistoryView } from '@/lib/history-view'
 import { requestJson } from '@/lib/request-error'
 import { formatTripDateTime } from '@/lib/trip-time'
 import { useLoad } from '@/lib/use-load'
-import MonthlySummary from '@/components/activity/MonthlySummary'
+import MonthlySummary, { type InsightsResponse } from '@/components/activity/MonthlySummary'
 import { buttonVariants } from '@/components/ui/button'
 import PageHeader from '@/components/ui/page-header'
 import PageContainer from '@/components/ui/page-container'
@@ -60,7 +60,7 @@ interface HistorySummary {
   costTripCount: number
 }
 
-interface HistoryResponse {
+export interface HistoryResponse {
   trips?: HistoryTrip[]
   summary?: HistorySummary | null
   vehicles?: HistoryVehicleOption[]
@@ -69,11 +69,25 @@ interface HistoryResponse {
 }
 
 const LOAD_FALLBACK = 'Something went wrong while loading your saved plans. Please try again.'
+const SEARCHES_FALLBACK = 'Something went wrong while loading your route searches. Please try again.'
 // One empty list, so nothing looks new on every render before the first load.
 const NO_VEHICLES: HistoryVehicleOption[] = []
 
+const DATE_PAUSE_MS = 400
+// As long as a tab of the app is kept (next.config.ts).
+const KEEP_MONTHS_MS = 30_000
+
+const NO_SEARCHES: TripHistoryActivityData = {
+  lastSevenDays: [],
+  monthlyGroups: [],
+  lastSevenDaysTruncated: false,
+  monthlyTruncated: false,
+}
+
+/** The page loads the tab it opens on. The other one loads when it is chosen. */
 type Props = {
-  activityData: TripHistoryActivityData
+  initialPlans?: HistoryResponse
+  initialSearches?: TripHistoryActivityData
 }
 
 // The two kinds of record this page holds. A saved plan is a trip a vehicle was
@@ -141,7 +155,7 @@ function ActivityRows({ trips }: { trips: RecentTrip[] }) {
   )
 }
 
-export default function TripHistoryList({ activityData }: Props) {
+export default function TripHistoryList({ initialPlans, initialSearches }: Props) {
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
   const [vehicleKey, setVehicleKey] = useState('')
@@ -150,11 +164,21 @@ export default function TripHistoryList({ activityData }: Props) {
   const { view, month } = readHistoryLocation(searchParams)
   const [searchPeriod, setSearchPeriod] = useState(LAST_SEVEN_DAYS_VIEW)
 
+  // Kept here so leaving the tab and coming back shows the month at once.
+  const [months, setMonths] = useState<{ at: number; loaded: Record<string, InsightsResponse> }>({ at: 0, loaded: {} })
+
   const hasFilters = Boolean(from || to || vehicleKey)
 
+  // Typing a date changes it once per part, so the plans wait for a pause.
+  const [dates, setDates] = useState({ from, to })
+  useEffect(() => {
+    const timer = setTimeout(() => setDates({ from, to }), DATE_PAUSE_MS)
+    return () => clearTimeout(timer)
+  }, [from, to])
+
   const params = new URLSearchParams()
-  if (from) params.set('from', from)
-  if (to) params.set('to', to)
+  if (dates.from) params.set('from', dates.from)
+  if (dates.to) params.set('to', dates.to)
   if (vehicleKey) {
     const [provider, vehicleType] = vehicleKey.split('::')
     if (provider) params.set('provider', provider)
@@ -162,13 +186,33 @@ export default function TripHistoryList({ activityData }: Props) {
   }
   const query = params.toString()
 
+  // The filter's vehicles don't depend on what is filtered, so they are only
+  // asked for once.
+  const vehiclesRef = useRef(initialPlans?.vehicles)
+
   // Everything below belongs to these filters. The totals used to stay up
   // while new ones loaded, and above the error when that failed.
   const { data, failure, loading, latest, retry, regionRef } = useLoad(
     query,
-    (signal) => requestJson<HistoryResponse>(`/api/trip-input/history?${query}`, { signal, fallback: LOAD_FALLBACK }),
+    async (signal) => {
+      const known = vehiclesRef.current
+      const plans = await requestJson<HistoryResponse>(
+        `/api/trip-input/history?${known ? `${query}&vehicles=0` : query}`,
+        { signal, fallback: LOAD_FALLBACK },
+      )
+      vehiclesRef.current = plans.vehicles ?? known
+      return { ...plans, vehicles: vehiclesRef.current }
+    },
     LOAD_FALLBACK,
+    { initial: initialPlans, enabled: view === 'plans' },
   )
+  const { data: searches, failure: searchesFailure, loading: searchesLoading, retry: retrySearches, regionRef: searchesRef } = useLoad(
+    'searches',
+    (signal) => requestJson<TripHistoryActivityData>('/api/trip-input/searches', { signal, fallback: SEARCHES_FALLBACK }),
+    SEARCHES_FALLBACK,
+    { initial: initialSearches, enabled: view === 'searches' },
+  )
+  const activityData = searches ?? NO_SEARCHES
   const trips = data?.trips ?? []
   const summary = data?.summary ?? null
   const plansTruncated = data?.truncated ? (data.limit ?? null) : null
@@ -220,9 +264,17 @@ export default function TripHistoryList({ activityData }: Props) {
 
   const subtitle = {
     plans: plansSubtitle,
-    searches: `${selectedActivityTrips.length} route search${selectedActivityTrips.length === 1 ? '' : 'es'} in ${selectedActivityLabel}`,
+    searches: searchesLoading
+      ? 'Loading route searches…'
+      : searchesFailure
+        ? 'Your route searches could not be shown.'
+        : `${selectedActivityTrips.length} route search${selectedActivityTrips.length === 1 ? '' : 'es'} in ${selectedActivityLabel}`,
     monthly: 'Your saved plans, added up month by month.',
   }[view]
+
+  function keepMonth(query: string, loaded: InsightsResponse) {
+    setMonths((current) => ({ at: Date.now(), loaded: { ...current.loaded, [query]: loaded } }))
+  }
 
   function clearFilters() {
     setFrom('')
@@ -241,14 +293,17 @@ export default function TripHistoryList({ activityData }: Props) {
             arrow-key movement and linked panels that were never there. */}
         <div role="group" aria-label="Show" className="mb-6 flex flex-wrap gap-2">
           {VIEWS.map((option) => (
-            <Chip key={option.value} selected={view === option.value} className="min-h-11" buttonProps={{ onClick: () => showView({ view: option.value, month: null }) }}>
+            <Chip key={option.value} selected={view === option.value} className="min-h-11" buttonProps={{ onClick: () => {
+              if (Date.now() - months.at > KEEP_MONTHS_MS) setMonths({ at: 0, loaded: {} })
+              showView({ view: option.value, month: null })
+            } }}>
               {option.label}
             </Chip>
           ))}
         </div>
 
         {view === 'monthly' ? (
-          <MonthlySummary month={month} onMonthChange={(next) => showView({ view: 'monthly', month: next })} />
+          <MonthlySummary month={month} loaded={months.loaded} onLoaded={keepMonth} onMonthChange={(next) => showView({ view: 'monthly', month: next })} />
         ) : view === 'searches' ? (
           <>
             <p className="mb-4 text-sm text-muted-foreground">
@@ -256,6 +311,13 @@ export default function TripHistoryList({ activityData }: Props) {
               search is not a trip taken.
             </p>
 
+            <div ref={searchesRef} tabIndex={-1} className="outline-none">
+            {searchesLoading ? (
+              <SkeletonRows label="Loading route searches…" />
+            ) : searchesFailure ? (
+              <LoadError failure={searchesFailure} title="Could not load your route searches" onRetry={retrySearches} />
+            ) : (
+            <>
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
               {/* One period control: "Last 7 days" used to be a chip and also
                   the first entry of this list beside it. */}
@@ -287,6 +349,9 @@ export default function TripHistoryList({ activityData }: Props) {
             ) : (
               <EmptyState title={selectedActivityEmpty} description="Routes you look up in the planner are listed here." action={<Link href="/" className={buttonVariants({ variant: 'outline', size: 'md', className: 'mt-2' })}>Plan a trip</Link>} />
             )}
+            </>
+            )}
+            </div>
           </>
         ) : (
           <>

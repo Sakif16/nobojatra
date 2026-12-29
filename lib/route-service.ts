@@ -57,7 +57,7 @@ type OrsFeature = {
   };
 };
 
-export type RouteOptions = {
+type RouteOptions = {
   /** Ask for routes without toll roads. They may still have some. */
   avoidTolls?: boolean;
   /** Ask how much of each route is on toll roads. */

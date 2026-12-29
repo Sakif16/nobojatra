@@ -32,7 +32,7 @@ export function isInsideServiceArea(
   );
 }
 
-export function outsideServiceAreaMessage(
+function outsideServiceAreaMessage(
   field: string,
   country: CountryCode = DEFAULT_COUNTRY,
 ) {
@@ -71,7 +71,7 @@ export const MAX_STOPS = 6;
 export const DEFAULT_STOP_DWELL_MINUTES = 5;
 export const MIN_STOP_DWELL_MINUTES = 0;
 export const MAX_STOP_DWELL_MINUTES = 60;
-export const MIN_TRIP_DISTANCE_METERS = 500;
+const MIN_TRIP_DISTANCE_METERS = 500;
 export const MIN_PASSENGER_COUNT = 1;
 export const MAX_PASSENGER_COUNT = 8;
 // As far ahead as the weather forecast reaches, so every scheduled trip can be
@@ -89,7 +89,7 @@ export type TripStop = TripLocation & {
   dwellMinutes: number;
 };
 
-export type DepartureMode = "now" | "scheduled";
+type DepartureMode = "now" | "scheduled";
 
 export type TripValidationPayload = {
   origin?: unknown;
@@ -116,7 +116,7 @@ export type TripValidationPayload = {
  * imported because the lookup table behind it is server-only — see
  * ./trip-time-zone — while this module is also loaded by the planner form.
  */
-export type TripTimeZoneResolver = (
+type TripTimeZoneResolver = (
   origin: Pick<TripLocation, "lat" | "lng">,
   country: CountryCode,
 ) => string;
@@ -147,7 +147,7 @@ export type ValidatedTripInput = {
   distanceMeters: number;
 };
 
-export type TripValidationResult =
+type TripValidationResult =
   | { success: true; data: ValidatedTripInput }
   | { success: false; errors: TripValidationErrors };
 
@@ -243,7 +243,7 @@ export function calculateDistanceMeters(
   return Math.round(earthRadiusMeters * c);
 }
 
-export function getScheduleWindow(now = new Date()) {
+function getScheduleWindow(now = new Date()) {
   return {
     min: now,
     max: new Date(now.getTime() + SCHEDULE_WINDOW_DAYS * 24 * 60 * 60 * 1000),

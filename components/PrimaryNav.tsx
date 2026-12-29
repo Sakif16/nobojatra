@@ -8,18 +8,31 @@ import { useState } from "react";
 import { isCurrentPath, PRIMARY_LINKS } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 
+const WAKE_GAP_MS = 10 * 60_000;
+let camsAskedAt = -Infinity;
+
+/** The live cams are on another site that sleeps, so it starts when their link is reached. */
+function wakeLiveCams() {
+  if (performance.now() - camsAskedAt < WAKE_GAP_MS) return;
+  camsAskedAt = performance.now();
+  void fetch("/api/live-cams/wake", { method: "POST" }).catch(() => {});
+}
+
 /** The same signed-in destinations in the desktop bar and mobile menu. */
 export default function PrimaryNav({ className }: { className?: string }) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const links = PRIMARY_LINKS.map((link) => {
     const current = isCurrentPath(link.href, pathname);
+    const wake = link.href === "/live-cams" ? wakeLiveCams : undefined;
     return (
       <li key={link.href}>
         <Link
           href={link.href}
           aria-current={current ? "page" : undefined}
           onNavigate={() => setOpen(false)}
+          onPointerEnter={wake}
+          onFocus={wake}
           className={cn(
             "flex min-h-11 items-center rounded-lg px-3 text-sm font-medium transition-colors focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none lg:rounded-full lg:whitespace-nowrap",
             current

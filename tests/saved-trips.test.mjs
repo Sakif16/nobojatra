@@ -28,6 +28,10 @@ function reminderSync(calls = []) {
   };
 }
 
+/** How MongoDB matches the country filter: `null` also finds a record without one. */
+const isInCountry = (record, { country }) =>
+  country.$in ? country.$in.includes(record.country ?? null) : record.country === country;
+
 /** lib/saved-trips over an in-memory collection, with a count of provider calls. */
 function setup(stored = []) {
   const calls = { created: [], providers: 0, reminders: [] };
@@ -43,14 +47,15 @@ function setup(stored = []) {
     "@/models/SavedTrip": {
       __esModule: true,
       default: {
-        find: () => {
+        find: (filter) => {
           const query = {
             select: () => query,
             sort: () => query,
-            lean: async () => stored,
+            lean: async () => stored.filter((record) => isInCountry(record, filter)),
           };
           return query;
         },
+        countDocuments: async (filter) => stored.filter((record) => isInCountry(record, filter)).length,
         findOne: (filter) => {
           const found = stored.find((record) => record._id === filter._id) ?? null;
           return Object.assign(Promise.resolve(found), { lean: async () => found });
@@ -198,7 +203,7 @@ test("the passenger field cannot submit a count a trip does not allow", () => {
 
 const nextServer = {
   NextResponse: {
-    json: (body, init = {}) => ({ body, status: init.status ?? 200, headers: init.headers ?? {} }),
+    json: (body, init = {}) => ({ body, status: init.status ?? 200, headers: new Headers(init.headers) }),
   },
 };
 
@@ -329,6 +334,7 @@ function racingSetup({ existing, rivalLandsFirst }) {
           const query = { select: () => query, sort: () => query, lean: async () => [...stored].sort((a, b) => (a._id < b._id ? -1 : 1)) };
           return query;
         },
+        countDocuments: async () => stored.length,
         create: async (document) => {
           // The rival passed the same check and inserted a moment earlier or later.
           const rival = { _id: rivalLandsFirst ? "b0000000000000000000000a" : "b0000000000000000000000c", name: "Rival", country: "BD" };
@@ -389,7 +395,7 @@ test("an edit made from a stale copy is refused instead of overwriting", async (
       "@/models/SavedTrip": { __esModule: true, default: { findOne: async () => stored } },
     });
   const rename = (stored, patch) =>
-    libraryFor(stored).updateSavedTrip({ userId: "user", savedTripId: ID, patch: { name: "School run", ...patch } });
+    libraryFor(stored).updateSavedTrip({ userId: "user", savedTripId: ID, getPatch: () => ({ name: "School run", ...patch }) });
   const refused = (error) =>
     error.statusCode === 409 && error.userMessage === "This trip was changed elsewhere. Reload and try again.";
 

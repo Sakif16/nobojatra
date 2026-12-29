@@ -39,11 +39,18 @@ export type LoadedChat = {
   id: string;
   country: CountryCode;
   title: string;
+  /** The chat's latest messages, or all of them when the whole chat was asked for. */
   messages: StoredMessage[];
+  /** How many messages the chat holds, loaded or not. */
+  messageCount: number;
   context: AssistantContext;
 };
 
-export const TITLE_CHARS = 60;
+// Twice what the model is sent, so failed turns, which it never sees, don't
+// crowd out the ones it does.
+const RECENT_MESSAGES = ASSISTANT_LIMITS.messages * 2;
+
+const TITLE_CHARS = 60;
 
 const iso = (value: Date | string | undefined) => new Date(value ?? Date.now()).toISOString();
 
@@ -110,10 +117,13 @@ function validId(id: string) {
   return Types.ObjectId.isValid(id) && String(new Types.ObjectId(id)) === id;
 }
 
-export async function loadChat(userId: string, id: string): Promise<LoadedChat | null> {
+/** One of this user's chats, with its latest messages unless `whole` is set. */
+export async function loadChat(userId: string, id: string, { whole = false } = {}): Promise<LoadedChat | null> {
   if (!validId(id)) return null;
   await dbConnect();
-  const doc = (await AssistantConversation.findOne({ _id: id, userId }).lean()) as StoredDoc | null;
+  const doc = (await AssistantConversation.findOne({ _id: id, userId })
+    .select(whole ? {} : { messages: { $slice: -RECENT_MESSAGES } })
+    .lean()) as StoredDoc | null;
   if (!doc) return null;
 
   return {
@@ -121,21 +131,28 @@ export async function loadChat(userId: string, id: string): Promise<LoadedChat |
     country: doc.country,
     title: doc.title,
     messages: (doc.messages ?? []).map(toMessage),
+    messageCount: doc.messageCount ?? doc.messages?.length ?? 0,
     context: toContext(doc.context),
   };
 }
 
-/** Starts a chat and prunes the oldest across all countries to the account cap. */
+/** Starts a chat. Call `pruneChats` once it has been answered. */
 export async function createChat(userId: string, country: CountryCode, firstMessage: string): Promise<LoadedChat> {
   await dbConnect();
   const doc = (await AssistantConversation.create({ userId, country, title: chatTitle(firstMessage) })) as { _id: unknown; title: string };
-  // Prune after creation so concurrent new chats see one another when
-  // enforcing the cap, rather than both making room for the same slot.
+  return { id: String(doc._id), country, title: doc.title, messages: [], messageCount: 0, context: { resolvedPlaces: {}, currentTrip: null } };
+}
+
+/**
+ * Deletes the oldest chats past the account's cap, across all countries.
+ * Runs after a new chat is stored, so two started together see one another
+ * rather than both making room for the same slot.
+ */
+export async function pruneChats(userId: string) {
+  await dbConnect();
   const existing = (await AssistantConversation.find({ userId }).sort({ updatedAt: -1, _id: -1 }).select("_id").lean()) as Array<{ _id: unknown }>;
   const overflow = existing.slice(ASSISTANT_LIMITS.chatsPerUser).map((item) => item._id);
   if (overflow.length > 0) await AssistantConversation.deleteMany({ userId, _id: { $in: overflow } });
-
-  return { id: String(doc._id), country, title: doc.title, messages: [], context: { resolvedPlaces: {}, currentTrip: null } };
 }
 
 /** Adds one turn and the context it leaves behind, in a single write. */

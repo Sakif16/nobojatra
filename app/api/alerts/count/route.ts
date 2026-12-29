@@ -1,6 +1,6 @@
 import { auth } from "@/lib/auth";
 import { getAlertDigest } from "@/lib/alerts";
-import { reportFailure } from "@/lib/error-reporting";
+import { reportFailure, withRequestLogging } from "@/lib/error-reporting";
 import { deliverDueReminders } from "@/lib/reminders";
 import { NextRequest, NextResponse } from "next/server";
 
@@ -18,7 +18,7 @@ import { NextRequest, NextResponse } from "next/server";
 // `latestId` is returned with the count so the bell can tell that the list has
 // changed even when the number has not — one notification arriving while
 // another is dismissed elsewhere leaves the count where it was.
-export async function GET(req: NextRequest) {
+async function handleGet(req: NextRequest) {
   const session = await auth.api.getSession({ headers: req.headers });
 
   if (!session) {
@@ -40,3 +40,5 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({ success: true, ...digest, delivered });
 }
+
+export const GET = withRequestLogging("notification-count", "mongodb", handleGet, { onlySlow: true });

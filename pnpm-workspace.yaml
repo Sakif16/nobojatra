@@ -5,14 +5,13 @@ allowBuilds:
 ignoredBuiltDependencies:
   - sharp
   - unrs-resolver
-minimumReleaseAgeExclude:
-  - '@types/leaflet@1.9.22'
 patchedDependencies:
   react-leaflet@5.0.0: patches/react-leaflet@5.0.0.patch
 # Patched versions of transitive dependencies whose parent has not picked them
 # up yet: nanoid and source-map-js arrive through Next's postcss, ip-address
-# through the MongoDB driver's socks support, and js-yaml and brace-expansion
-# through the lint tooling. Each stays inside the major its parent asked for.
+# through the MongoDB driver's socks support, semver 6 through Next's
+# styled-jsx, and js-yaml and brace-expansion through the lint tooling. Each
+# stays inside the major its parent asked for.
 # Drop an entry once `pnpm audit` is clean without it.
 overrides:
   # Not an advisory: seedrandom 2.4.4 finds the global object with
@@ -22,9 +21,10 @@ overrides:
   '@teachablemachine/image>seedrandom': ^3.0.5
   'brace-expansion@>=1.0.0 <1.1.21': ^1.1.21
   'brace-expansion@>=5.0.0 <5.0.12': ^5.0.12
-  'ip-address@<10.7.1': ^10.7.1
+  'ip-address@<10.7.4': ^10.7.4
   'js-yaml@>=4.0.0 <4.3.2': ^4.3.2
   'nanoid@<3.3.18': ^3.3.18
+  'semver@>=6.0.0 <6.3.2': ^6.3.2
   'source-map-js@<1.2.2': ^1.2.2
 # Advisories accepted on purpose, so `pnpm audit` only reports what is new.
 # Each entry needs its reason and what would end it.

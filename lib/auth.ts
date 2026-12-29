@@ -1,33 +1,38 @@
 import { isEmailConfigured, isEmailVerificationRequired, sendPasswordResetEmail, sendVerificationEmail } from "@/lib/email";
 import { betterAuth, type BetterAuthOptions, type DBAdapter } from "better-auth";
 import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
-import { MongoClient } from "mongodb";
+import type { Db, MongoClient } from "mongodb";
+import mongoose from "mongoose";
 import { mongodbAdapter } from "better-auth/adapters/mongodb";
 import { isConfigured } from "@/lib/env";
 import { deleteAccountData } from "@/lib/account-cleanup";
-import { MONGODB_DB } from "@/lib/mongodb";
-
+import connectMongoDB from "@/lib/mongodb";
 import { createAuthAttemptLimiter, getAuthSecurityOptions, isValidPassword, PASSWORD_REQUIREMENT_MESSAGE } from "@/lib/auth-security";
 import { reportFailure } from "@/lib/error-reporting";
 const DUPLICATE_EMAIL_MESSAGE = "An account with this email already exists.";
 const RESET_PASSWORD_TOKEN_TTL_SECONDS = 60 * 60;
 
-const uri = process.env.MONGODB_URI;
-if (!uri) {
-  throw new Error("MONGODB_URI is not set — check .env.local and restart the dev server");
-}
+// Better Auth uses the app's own connection, in the same database, so there is
+// one pool rather than two. The connection is made on first use, after this
+// file has loaded, so these look it up each time. They are all the parts of the
+// driver that Better Auth's adapter calls.
+const authDb = {
+  collection: (name: string) => {
+    const { db } = mongoose.connection;
+    if (!db) throw new Error("The database is not connected.");
+    return db.collection(name);
+  },
+} as unknown as Db;
+const authClient = {
+  startSession: () => mongoose.connection.getClient().startSession(),
+  db: (name?: string) => mongoose.connection.getClient().db(name),
+} as unknown as MongoClient;
 
-export const authMongoClient = new MongoClient(uri);
-// Named explicitly so auth data never follows the URI path. Without a path the
-// driver falls back to `test`, which would hide every existing account.
-export const authDb = authMongoClient.db(MONGODB_DB);
-
-const createMongoAdapter = mongodbAdapter(authDb, { client: authMongoClient });
+const createMongoAdapter = mongodbAdapter(authDb, { client: authClient });
 
 async function withMongoConnection<Result>(operation: () => Promise<Result>): Promise<Result> {
-  // A failed initial auto-connect can leave the driver with a closed
-  // topology. Explicit connect retries initialization on the next request.
-  await authMongoClient.connect();
+  // Connects on first use, and tries again if the last attempt failed.
+  await connectMongoDB();
   return operation();
 }
 
@@ -64,12 +69,15 @@ export const auth = betterAuth({
     minPasswordLength: 8,
     resetPasswordTokenExpiresIn: RESET_PASSWORD_TOKEN_TTL_SECONDS,
     revokeSessionsOnPasswordReset: true,
+    // Fire-and-forget, like the verification email below: waiting made the
+    // answer slower only for addresses that have an account. Better Auth never
+    // told the user about a failure here, and sendEmail() still reports it.
     sendResetPassword: async ({ user, url }) => {
-      await sendPasswordResetEmail({
+      void sendPasswordResetEmail({
         email: user.email,
         name: user.name,
         url,
-      });
+      }).catch(() => {});
     },
   },
   emailVerification: {
@@ -128,7 +136,7 @@ export const auth = betterAuth({
       // every TripHistory, UserProfile, Place, Route, and Alert the user made.
       beforeDelete: async (user) => {
         try {
-          const summary = await deleteAccountData(user.id, authDb);
+          const summary = await deleteAccountData(user.id);
           console.info(JSON.stringify({ event: "account_cleanup_complete", counts: summary }));
         } catch (error) {
           reportFailure("account_cleanup", "mongodb", error);

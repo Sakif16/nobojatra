@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -36,7 +36,7 @@ import { fieldClassName } from "@/components/ui/field-styles";
 import { isConfigured } from "@/lib/env";
 import { cn } from "@/lib/utils";
 
-export type RouteStopValue = PlaceResult & {
+type RouteStopValue = PlaceResult & {
   dwellMinutes?: number;
 };
 
@@ -100,6 +100,7 @@ const MIN_PASSENGERS = 1;
 const MAX_PASSENGERS = 8;
 const MAX_STOPS = 6;
 const SCHEDULE_DEFAULT_LEAD_MS = 60 * 60 * 1000;
+const CURRENT_LOCATION_LABEL = "Current location";
 const GEOLOCATION_TIMEOUT_MS = 10_000;
 const GEOLOCATION_MAX_AGE_MS = 60_000;
 
@@ -206,7 +207,7 @@ export default function RouteFinderForm({
   // Marks each stop with no place chosen, once a search has been attempted.
   const [showStopErrors, setShowStopErrors] = useState(false);
   const { label: countryLabel, timeZones } = COUNTRY_CONFIG[country];
-  const scheduleBounds = getScheduleBounds(clock, timeZones);
+  const scheduleBounds = useMemo(() => getScheduleBounds(clock, timeZones), [clock, timeZones]);
   const scheduleZoneHint =
     timeZones.length === 1
       ? `${countryLabel} time`
@@ -237,18 +238,28 @@ export default function RouteFinderForm({
           return;
         }
 
-        let label = "Current location";
+        // The coordinates are enough to plan with, so the field is filled now
+        // and the address replaces its name when that arrives.
+        const found = { lat: latitude, lng: longitude, label: CURRENT_LOCATION_LABEL };
+        setOrigin(found);
+        setOriginLabel(found.label);
 
         try {
-          label = await reverseGeocode(latitude, longitude);
+          const label = await reverseGeocode(latitude, longitude);
+          // Only where this place still is: the user may have typed another
+          // one, or swapped the two ends, while the address was looked up.
+          const namePlace = (place: PlaceResult | null) => (place === found ? { ...found, label } : place);
+          const nameField = (text: string) => (text === found.label ? label : text);
+          setOrigin(namePlace);
+          setOriginLabel(nameField);
+          setDestination(namePlace);
+          setDestinationLabel(nameField);
         } catch {
           setLocationPrompt(
             "We found your coordinates, but could not name the address."
           );
         }
 
-        setOrigin({ lat: latitude, lng: longitude, label });
-        setOriginLabel(label);
         setLocating(false);
       },
       (error) => {

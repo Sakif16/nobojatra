@@ -7,7 +7,7 @@ import { formatTripDateTime } from "@/lib/trip-time";
  * mean good weather. The levels are the top two that lib/weather scores.
  */
 
-export type WeatherNoteReading = {
+type WeatherNoteReading = {
   kind: "current" | "forecast";
   temperatureCelsius: number;
   precipitationMmPerHour: number;

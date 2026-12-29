@@ -26,7 +26,7 @@ export type CountryCode = (typeof COUNTRY_OPTIONS)[number];
  */
 export const DEFAULT_COUNTRY: CountryCode = "BD";
 
-export type CountryBounds = {
+type CountryBounds = {
   west: number;
   south: number;
   east: number;
@@ -285,7 +285,7 @@ export function liveTrafficUnavailableMessage(country: unknown) {
   return `Live traffic is not available in ${getCountryConfig(country).label}.`;
 }
 
-export function getCountryBounds(value: unknown): CountryBounds {
+function getCountryBounds(value: unknown): CountryBounds {
   return getCountryConfig(value).bounds;
 }
 

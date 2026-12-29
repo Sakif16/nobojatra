@@ -7,9 +7,9 @@
  */
 
 /** The deepest zoom the traffic flow tiles are served at. */
-export const MAX_TILE_ZOOM = 22;
+const MAX_TILE_ZOOM = 22;
 
-export type TileCoordinates = { z: number; x: number; y: number };
+type TileCoordinates = { z: number; x: number; y: number };
 
 export function parseTileCoordinates(
   z: string,

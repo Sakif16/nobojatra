@@ -43,12 +43,49 @@ export function reportFailure(feature: string, provider: string, error: unknown)
   return event.requestId;
 }
 
+/** A request that takes at least this long is marked slow in the logs. */
+const SLOW_REQUEST_MS = 1_000;
+
+function logDuration(event: "request" | "step", startedAt: number, onlySlow: boolean, details: Record<string, unknown>) {
+  const durationMs = Math.round(performance.now() - startedAt);
+  const slow = durationMs >= SLOW_REQUEST_MS;
+  if (!slow && onlySlow) return;
+  console.info(JSON.stringify({
+    event,
+    time: new Date().toISOString(),
+    requestId: requests.getStore()?.requestId,
+    ...details,
+    durationMs,
+    slow,
+  }));
+}
+
+/** Logs how long one part of a longer request took, under that request's ID. */
+export async function timeStep<T>(feature: string, work: () => Promise<T>) {
+  const startedAt = performance.now();
+  try {
+    return await work();
+  } finally {
+    logDuration("step", startedAt, false, { feature });
+  }
+}
+
+/**
+ * Gives a route handler a request ID, a safe answer for anything it throws,
+ * and one log line saying how long it took. The time runs until the response
+ * starts, so a streamed answer is not timed to its end.
+ *
+ * `onlySlow` is for routes called constantly, such as the bell's check and map
+ * tiles: their ordinary requests would bury every other line.
+ */
 export function withRequestLogging<R extends Request, A extends unknown[]>(
   feature: string,
   provider: string,
   handler: (request: R, ...args: A) => Promise<Response>,
+  { onlySlow = false }: { onlySlow?: boolean } = {},
 ) {
   return (request: R, ...args: A) => requests.run({ requestId: randomUUID() }, async () => {
+    const startedAt = performance.now();
     let response: Response;
     try {
       response = await handler(request, ...args);
@@ -56,7 +93,10 @@ export function withRequestLogging<R extends Request, A extends unknown[]>(
       const requestId = reportFailure(feature, provider, error);
       response = Response.json({ success: false, message: "This request could not be completed. Please try again.", requestId }, { status: 500 });
     }
-    response.headers.set("X-Request-ID", requests.getStore()!.requestId);
+    const { requestId } = requests.getStore()!;
+    response.headers.set("X-Request-ID", requestId);
+
+    logDuration("request", startedAt, onlySlow, { feature, method: request.method, status: response.status });
     return response;
   });
 }

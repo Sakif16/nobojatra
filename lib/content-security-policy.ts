@@ -40,7 +40,7 @@ function getPhotoModelSources(photoModelUrl: string | undefined) {
     : [url.origin];
 }
 
-export type ContentSecurityPolicyOptions = {
+type ContentSecurityPolicyOptions = {
   /** Fresh for every response; only scripts carrying it may run. */
   nonce: string;
   /** `next dev` needs eval for React's debugging and a socket for reloading. */

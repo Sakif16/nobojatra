@@ -1,7 +1,7 @@
 import { auth, userHasPassword } from "@/lib/auth";
+import { withRequestLogging } from "@/lib/error-reporting";
 import {
   COUNTRY_OPTIONS,
-  DEFAULT_COUNTRY,
   isCountryCode,
   resolveCountry,
   type CountryCode,
@@ -107,51 +107,7 @@ async function getDeleteErrorMessage(response: Response) {
   );
 }
 
-async function getOrCreateProfile(userId: string) {
-  await dbConnect();
-
-  return UserProfile.findOneAndUpdate(
-    { userId },
-    {
-      $setOnInsert: {
-        userId,
-        country: DEFAULT_COUNTRY,
-        defaultTravelPriority: "time",
-        defaultPassengerCount: 1,
-      },
-    },
-    { returnDocument: "after", upsert: true },
-  );
-}
-
-export async function GET(req: NextRequest) {
-  const session = await getSession(req.headers);
-
-  if (!session) {
-    return NextResponse.json(
-      { success: false, message: "Authentication required." },
-      { status: 401 },
-    );
-  }
-
-  const profile = await getOrCreateProfile(session.user.id);
-
-  return NextResponse.json({
-    success: true,
-    data: {
-      user: {
-        id: session.user.id,
-        name: session.user.name,
-        email: session.user.email,
-        emailVerified: session.user.emailVerified,
-        createdAt: session.user.createdAt,
-      },
-      profile: serializeProfile(profile),
-    },
-  });
-}
-
-export async function PATCH(req: NextRequest) {
+async function handlePatch(req: NextRequest) {
   const session = await getSession(req.headers);
 
   if (!session) {
@@ -366,7 +322,7 @@ export async function PATCH(req: NextRequest) {
   });
 }
 
-export async function DELETE(req: NextRequest) {
+async function handleDelete(req: NextRequest) {
   const session = await getSession(req.headers);
 
   if (!session) {
@@ -443,3 +399,6 @@ export async function DELETE(req: NextRequest) {
 
   return response;
 }
+
+export const PATCH = withRequestLogging("profile", "mongodb", handlePatch);
+export const DELETE = withRequestLogging("profile", "mongodb", handleDelete);

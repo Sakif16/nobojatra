@@ -1,4 +1,4 @@
-import { encodeVoiceWav, VOICE_MAX_SECONDS, VOICE_SAMPLE_RATE } from "@/lib/assistant/voice-audio";
+import { encodeVoice, VOICE_CONTENT_TYPE, VOICE_MAX_SECONDS, VOICE_SAMPLE_RATE } from "@/lib/assistant/voice-audio";
 
 async function decodeRecording(blob: Blob, signal: AbortSignal) {
   if (blob.size === 0) throw new Error("No audio was recorded. Please try again.");
@@ -19,7 +19,7 @@ async function decodeRecording(blob: Blob, signal: AbortSignal) {
   source.start();
   const rendered = await offline.startRendering();
   signal.throwIfAborted();
-  return new Blob([encodeVoiceWav(rendered.getChannelData(0))], { type: "audio/wav" });
+  return new Blob([encodeVoice(rendered.getChannelData(0))], { type: VOICE_CONTENT_TYPE });
 }
 
 export type VoiceRecording = { stop: () => Promise<Blob> };

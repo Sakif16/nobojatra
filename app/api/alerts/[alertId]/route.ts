@@ -1,4 +1,5 @@
 import { auth } from "@/lib/auth";
+import { withRequestLogging } from "@/lib/error-reporting";
 import {
   countVisibleAlerts,
   markAlertRead,
@@ -21,7 +22,7 @@ function isAlertAction(value: unknown): value is AlertAction {
 //
 // Dismiss or snooze one alert. The response carries the new unread count so
 // the bell badge updates from the same round trip instead of re-polling.
-export async function PATCH(req: NextRequest, { params }: RouteContext) {
+async function handlePatch(req: NextRequest, { params }: RouteContext) {
   const session = await auth.api.getSession({ headers: req.headers });
 
   if (!session) {
@@ -66,3 +67,5 @@ export async function PATCH(req: NextRequest, { params }: RouteContext) {
       body.action === "snooze" ? SNOOZE_DURATION_MS / 60_000 : undefined,
   });
 }
+
+export const PATCH = withRequestLogging("notification", "mongodb", handlePatch);

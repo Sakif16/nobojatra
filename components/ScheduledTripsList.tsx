@@ -21,12 +21,13 @@ import Pill from "@/components/ui/pill";
 import Chip from "@/components/ui/chip";
 import EmptyState from "@/components/ui/empty-state";
 import { AddToCalendarButton, CalendarLimits } from "@/components/calendar/CalendarDownload";
-import RemindersProvider from "@/components/reminders/RemindersProvider";
+import RemindersProvider, { type RemindersResponse } from "@/components/reminders/RemindersProvider";
 import ScheduledReminder from "@/components/reminders/ScheduledReminder";
 import DepartureCountdown from "@/components/scheduled-trips/DepartureCountdown";
 
 type Props = {
   trips: ScheduledTripListItem[];
+  initialReminders?: RemindersResponse;
 };
 
 const SCHEDULE_PLANNER_HREF = "/?departureMode=scheduled";
@@ -75,12 +76,12 @@ function getPrimaryAction(trip: ScheduledTripListItem) {
   };
 }
 
-export default function ScheduledTripsList({ trips }: Props) {
+export default function ScheduledTripsList({ trips, initialReminders }: Props) {
   return (
     <PageContainer>
       <div className="mb-6"><PageHeader title="Scheduled trips" back={{ href: SCHEDULE_PLANNER_HREF, label: "Back to planner" }} subtitle="Upcoming planned departures. These are plans, not bookings." /></div>
       {trips.length === 0 ? <EmptyState icon={<CalendarClock className="size-8" />} title="No upcoming trips" description="Scheduled route searches will appear here once their departure time is in the future." action={<Link href={SCHEDULE_PLANNER_HREF} className={buttonVariants({ size: "md", className: "mt-2" })}>Plan a trip</Link>} /> : (
-        <RemindersProvider>
+        <RemindersProvider initial={initialReminders}>
         <div className="space-y-4">
           <CalendarLimits className="text-xs text-muted-foreground" />
           {trips.map((trip) => {

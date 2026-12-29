@@ -19,8 +19,10 @@ export default async function ProfilePage() {
     redirect("/signin");
   }
 
-  const profile = await getRequestProfile(session.user.id);
-  const hasPassword = await userHasPassword(session.user.id);
+  const [profile, hasPassword] = await Promise.all([
+    getRequestProfile(session.user.id),
+    userHasPassword(session.user.id),
+  ]);
 
   const savedPlaces: SavedPlaceDoc[] = Array.isArray(profile?.savedPlaces)
     ? profile.savedPlaces.map((sp: SavedPlaceDoc) => ({

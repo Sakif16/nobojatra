@@ -5,7 +5,7 @@ import { createUsageStore, load } from "./support/load.mjs";
 
 const nextServer = {
   NextResponse: {
-    json: (body, init = {}) => ({ body, status: init.status ?? 200, headers: init.headers ?? {} }),
+    json: (body, init = {}) => ({ body, status: init.status ?? 200, headers: new Headers(init.headers) }),
   },
 };
 const signedIn = { auth: { api: { getSession: async () => ({ user: { id: "user-1" } }) } } };
@@ -242,6 +242,7 @@ test("place search needs a session, repeats come from the cache, and each accoun
   const search = (handler, query) =>
     handler.GET({
       headers: new Headers(),
+      signal: new AbortController().signal,
       url: `http://localhost/api/trip-input/autocomplete?query=${encodeURIComponent(query)}&country=BD`,
     });
 
@@ -253,12 +254,12 @@ test("place search needs a session, repeats come from the cache, and each accoun
 
     const first = await search(handler, "Dhanmondi");
     assert.equal(first.status, 200);
-    assert.equal(first.headers["X-Place-Cache"], "MISS");
+    assert.equal(first.headers.get("X-Place-Cache"), "MISS");
     assert.deepEqual(first.body.data.map((place) => place.label), ["Dhanmondi, Dhaka"]);
 
     // Same query, different case and spacing: answered without asking again.
     const repeat = await search(handler, "  dhanmondi ");
-    assert.equal(repeat.headers["X-Place-Cache"], "HIT");
+    assert.equal(repeat.headers.get("X-Place-Cache"), "HIT");
     assert.deepEqual(repeat.body.data, first.body.data);
     // One search is two calls: areas, then everything.
     assert.equal(upstream.length, 2);

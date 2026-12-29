@@ -772,7 +772,10 @@ test("a reminder error never breaks the notification count", async () => {
       "next/server": { NextResponse: Response },
       "@/lib/auth": { auth: { api: { getSession: async () => session } } },
       "@/lib/alerts": { getAlertDigest: async () => (order.push("count"), { unreadCount: 3, latestId: "newest" }) },
-      "@/lib/error-reporting": { reportFailure: (...args) => reported.push(args) },
+      "@/lib/error-reporting": {
+        reportFailure: (...args) => reported.push(args),
+        withRequestLogging: (feature, provider, handler) => handler,
+      },
       "@/lib/reminders": { deliverDueReminders },
     }).GET({ headers: new Headers() });
 
@@ -895,8 +898,8 @@ test("the screens show the next reminder first, and say when it can be seen", ()
   assert.doesNotMatch(form, /JSON\.stringify\([^)]*(timeZone|nextRunAt|nextDepartureAt)/);
   assert.match(form, /const choices = \{ leadMinutes: lead, weatherNote, \.\.\.\(choice\?\.ok \? choice\.value : \{\}\) \}/);
 
-  assert.match(read("components/ScheduledTripsList.tsx"), /<RemindersProvider>[\s\S]*<ScheduledReminder/);
-  assert.match(read("app/(main)/saved-trips/page.tsx"), /<RemindersProvider>\s*<SavedTripsManager/);
+  assert.match(read("components/ScheduledTripsList.tsx"), /<RemindersProvider initial=\{initialReminders\}>[\s\S]*<ScheduledReminder/);
+  assert.match(read("app/(main)/saved-trips/page.tsx"), /<RemindersProvider initial=\{initialReminders\}>\s*<SavedTripsManager/);
   assert.match(read("components/saved-trips/SavedTripsManager.tsx"), /<ReminderForm[^>]*kind="saved"/);
 
   // A reminder sent by the first check is shown, not only counted.

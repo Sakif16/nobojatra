@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { getServerFeatures } from "@/lib/env";
-import { reportFailure, withRequestLogging } from "@/lib/error-reporting";
+import { reportFailure, timeStep, withRequestLogging } from "@/lib/error-reporting";
 import { createRateLimiter, getRateLimitHeaders } from "@/lib/rate-limit";
 import { readJsonObject } from "@/lib/request-body";
 import { resolveCountry, type CountryCode } from "@/lib/country-config";
@@ -9,7 +9,7 @@ import dbConnect from "@/lib/mongodb";
 import UserProfile from "@/models/UserProfile";
 import { AssistantError, AssistantStopped } from "@/lib/assistant/ollama";
 import { createAssistantChat } from "@/lib/assistant/chat-provider";
-import { appendTurn, chatHistory, createChat, loadChat, tripFromCards, type LoadedChat } from "@/lib/assistant/conversations";
+import { appendTurn, chatHistory, createChat, loadChat, pruneChats, tripFromCards, type LoadedChat } from "@/lib/assistant/conversations";
 import { normalizePlaceQuery } from "@/lib/assistant/places";
 import { planFromPlaceChoice } from "@/lib/assistant/plan-arguments";
 import { createInformationSources, type InformationSources } from "@/lib/assistant/information-data";
@@ -18,20 +18,20 @@ import { readAssistantRequest } from "@/lib/assistant/request";
 import { runAssistantTurn, TURN_DEADLINE_MS } from "@/lib/assistant/turn";
 import type { ToolDeps } from "@/lib/assistant/tools";
 import { ASSISTANT_LIMITS, type AssistantCard, type AssistantContext, type AssistantEvent, type Suggestion } from "@/lib/assistant/types";
-import { GET as placeSearchHandler } from "@/app/api/trip-input/place-search/route";
-import { POST as routesHandler } from "@/app/api/trip-input/routes/route";
-import { POST as faresHandler } from "@/app/api/fares/route";
-import { POST as selectHandler } from "@/app/api/trip-input/select/route";
+import { createFareReads, getFares } from "@/lib/fares";
+import { findPlaces } from "@/lib/place-search";
+import { savePlan } from "@/lib/plan-selection";
+import { searchRoutes } from "@/lib/route-search";
+import { refuse, type ServiceResult } from "@/lib/service-result";
 
 /**
  * The trip assistant behind the chat button. See docs/AI_ASSISTANT_PLAN.md.
  *
  * Answers one user message as a stream of newline-delimited JSON events
  * (status, card, reply, context, error, done). The model only decides what to
- * do; places, routes and fares come from the app's own endpoints, called here
- * in-process with the user's own session so their checks, limits, cache and
- * trip-history records apply unchanged. An explicit save request uses the
- * same plan selection endpoint as the card buttons.
+ * do; places, routes, fares and saving are the same functions the app's own
+ * endpoints use, so their checks, limits, cache and trip-history records apply
+ * unchanged.
  */
 
 // Process-local, like the other limiters: abuse dampening per account. The
@@ -44,59 +44,36 @@ const USD_PER_MILLION = { input: 0.15, output: 0.5 };
 
 type SavedPlaceDoc = { label?: unknown; place?: { label?: unknown; lat?: unknown; lng?: unknown } };
 
-async function callEndpoint(
-  handler: (request: NextRequest) => Promise<Response>,
-  url: URL,
-  cookie: string,
-  body?: unknown,
-  signal?: AbortSignal,
-) {
-  if (signal?.aborted) throw new AssistantStopped();
-  const request = new NextRequest(url, {
-    method: body === undefined ? "GET" : "POST",
-    headers: { cookie, "content-type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-    signal,
-  });
-  const response = await handler(request);
-  if (signal?.aborted) throw new AssistantStopped();
-  let parsed: unknown = null;
+type Step<T> = { feature: string; provider: string; work: () => Promise<T>; failed: T };
 
-  try {
-    parsed = await response.json();
-  } catch {
-    parsed = null;
+/** What the assistant may do for this user, with their ID already checked. */
+function createDeps(userId: string, country: CountryCode, signal: AbortSignal, information: InformationSources): ToolDeps {
+  const reads = createFareReads(userId);
+
+  // A step that breaks is an answer the model can explain, not a broken turn.
+  async function run<T>({ feature, provider, work, failed }: Step<T>) {
+    if (signal.aborted) throw new AssistantStopped();
+    const result = await timeStep(feature, work).catch((error) => {
+      reportFailure(feature, provider, error);
+      return failed;
+    });
+    if (signal.aborted) throw new AssistantStopped();
+    return result;
   }
-
-  return { status: response.status, body: parsed };
-}
-
-function endpointDeps(req: NextRequest, country: CountryCode, signal: AbortSignal, information: InformationSources): ToolDeps {
-  const cookie = req.headers.get("cookie") ?? "";
-  const at = (path: string) => new URL(path, req.nextUrl.origin);
+  const service = (feature: string, provider: string, work: () => Promise<ServiceResult>) =>
+    run({ feature, provider, work, failed: refuse(500, "This request could not be completed. Please try again.") });
 
   return {
-    async searchPlaces(query, market = country) {
-      const url = at("/api/trip-input/place-search");
-      url.searchParams.set("query", query);
-      url.searchParams.set("country", market);
-      const { status, body } = await callEndpoint(placeSearchHandler, url, cookie, undefined, signal);
-      const value = body as { success?: boolean; data?: unknown; message?: unknown } | null;
-
-      if (status !== 200 || !value?.success || !Array.isArray(value.data)) {
-        return { ok: false, message: typeof value?.message === "string" ? value.message : "Place search is unavailable right now." };
-      }
-      return {
-        ok: true,
-        results: value.data.flatMap((item: { label?: unknown; lat?: unknown; lng?: unknown; importance?: unknown; type?: unknown }) =>
-          typeof item.label === "string" && Number.isFinite(item.lat) && Number.isFinite(item.lng)
-            ? [{ label: item.label, lat: Number(item.lat), lng: Number(item.lng), importance: Number(item.importance) || 0, type: typeof item.type === "string" ? item.type : undefined }]
-            : []),
-      };
-    },
-    planRoutes: (payload) => callEndpoint(routesHandler, at("/api/trip-input/routes"), cookie, payload, signal),
-    getFares: (tripHistoryId, routeId) => callEndpoint(faresHandler, at("/api/fares"), cookie, { tripHistoryId, routeId }, signal),
-    savePlan: (payload) => callEndpoint(selectHandler, at("/api/trip-input/select"), cookie, payload, signal),
+    searchPlaces: (query, market = country) => run<Awaited<ReturnType<typeof findPlaces>>>({
+      feature: "place-search",
+      provider: "nominatim",
+      work: () => findPlaces(userId, query, market),
+      failed: { ok: false, message: "Place search is unavailable right now." },
+    }),
+    planRoutes: (payload) => service("route", "openrouteservice", () => searchRoutes(userId, payload)),
+    getFares: (tripHistoryId, routeId) =>
+      service("fare", "planner", () => getFares(userId, { tripHistoryId, routeId, withLine: false }, reads)),
+    savePlan: (selection) => service("save_plan", "planner", () => savePlan(userId, selection)),
     information,
   };
 }
@@ -134,10 +111,16 @@ async function handlePost(req: NextRequest) {
     }
   }
 
+  const userId = session.user.id;
   await dbConnect();
-  const profile = (await UserProfile.findOne({ userId: session.user.id })
-    .select("country defaultPassengerCount defaultTravelPriority savedPlaces")
-    .lean()) as { country?: unknown; defaultPassengerCount?: unknown; defaultTravelPriority?: unknown; savedPlaces?: SavedPlaceDoc[] } | null;
+  const [storedProfile, found] = await Promise.all([
+    UserProfile.findOne({ userId })
+      .select("country defaultPassengerCount defaultTravelPriority savedPlaces")
+      .lean(),
+    // A trip to work on again can be on any of the chat's cards.
+    request.conversationId ? loadChat(userId, request.conversationId, { whole: Boolean(request.focusTrip) }) : null,
+  ]);
+  const profile = storedProfile as { country?: unknown; defaultPassengerCount?: unknown; defaultTravelPriority?: unknown; savedPlaces?: SavedPlaceDoc[] } | null;
   const country = resolveCountry(profile?.country);
   const savedPlaces = (profile?.savedPlaces ?? []).flatMap((saved) =>
     typeof saved.label === "string" && typeof saved.place?.label === "string" && Number.isFinite(saved.place?.lat) && Number.isFinite(saved.place?.lng)
@@ -145,11 +128,10 @@ async function handlePost(req: NextRequest) {
       : []);
   const passengers = Number(profile?.defaultPassengerCount);
 
-  const userId = session.user.id;
   const cancellation = new AbortController();
   const deadline = AbortSignal.timeout(TURN_DEADLINE_MS);
   const signal = AbortSignal.any([req.signal, cancellation.signal, deadline]);
-  const deps = endpointDeps(req, country, signal, createInformationSources(session.user, signal));
+  const deps = createDeps(userId, country, signal, createInformationSources(session.user, signal));
 
   // The chat: an existing one of this user's, in this country, with room, or
   // a new one. A pick or a Refresh is checked before anything is created.
@@ -162,14 +144,13 @@ async function handlePost(req: NextRequest) {
 
   let chat: LoadedChat;
   if (request.conversationId) {
-    const found = await loadChat(userId, request.conversationId);
     if (!found) {
       return NextResponse.json({ success: false, message: "That chat could not be found. Start a new chat." }, { status: 404 });
     }
     if (found.country !== country) {
       return NextResponse.json({ success: false, message: "This chat is from another country. Start a new chat." }, { status: 409 });
     }
-    if (found.messages.length + 2 > ASSISTANT_LIMITS.messagesPerChat) {
+    if (found.messageCount + 2 > ASSISTANT_LIMITS.messagesPerChat) {
       return NextResponse.json({ success: false, code: "chat_full", message: "This chat is full. Start a new chat." }, { status: 409 });
     }
     chat = found;
@@ -312,6 +293,10 @@ async function handlePost(req: NextRequest) {
           controller.close();
         } catch {
           /* already closed */
+        }
+        // After the answer, so nobody waits for old chats to be tidied away.
+        if (!request.conversationId) {
+          await pruneChats(userId).catch((error) => reportFailure("assistant", "mongodb", error));
         }
       }
     },

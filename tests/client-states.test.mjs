@@ -38,7 +38,6 @@ test("the browser's API calls go through the safe reader where the message is sh
   const read = (file) => fs.readFileSync(path.join(root, file), "utf8");
 
   for (const file of [
-    "components/map/MapDashboardSection.tsx",
     "lib/routing.ts",
     "lib/geocode.ts",
     "components/saved-trips/SavedTripForm.tsx",

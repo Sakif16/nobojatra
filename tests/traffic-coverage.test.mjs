@@ -101,7 +101,7 @@ test("peak hours still apply in Bangladesh, where they come from the clock", () 
 function loadFareContext(document, calls) {
   return load("lib/fare-trip-context.ts", {
     "@/lib/mongodb": async () => {},
-    "@/models/TripHistory": { findOne: () => ({ lean: async () => document }) },
+    "@/models/TripHistory": { findOne: () => ({ select: () => ({ lean: async () => document }) }) },
     "@/lib/weather": { fetchWeatherForDeparture: async () => ({ severityBand: "low", severityScore: 0 }) },
     "@/lib/traffic-service": {
       ...load("lib/traffic-service.ts"),
@@ -173,13 +173,13 @@ const option = (overrides) => ({
 });
 
 test("ranking without a traffic reading never claims low traffic or low overall risk", () => {
-  const { rankRouteOptions } = load("lib/route-scoring.ts");
+  const { rankRouteOptionsWithSummary } = load("lib/route-scoring.ts");
   const options = [
     option({ displayName: "Car" }),
     option({ vehicleType: "bike", displayName: "Bike", fare: { low: 45, mid: 50, high: 55 }, comfortScore: 2 }),
   ];
   const rank = (congestionLevel, weatherBand) =>
-    rankRouteOptions({ options, baseDurationMin: 30, congestionLevel, weatherBand, priority: "time" });
+    rankRouteOptionsWithSummary({ options, baseDurationMin: 30, congestionLevel, weatherBand, priority: "time" }).ranked;
   const claims = (ranked) => ranked.flatMap((entry) => [...entry.pros, ...entry.cons]);
 
   const weatherOnly = rank(null, "low");
@@ -228,7 +228,7 @@ test("a saved plan in Bangladesh hides the stored no-data traffic reading", asyn
     const history = load("lib/trip-history.ts", {
       "@/lib/mongodb": async () => {},
       mongoose: { Types: { ObjectId: { isValid: () => true } } },
-      "@/models/TripHistory": { findOne: () => ({ lean: async () => record(country) }) },
+      "@/models/TripHistory": { findOne: () => ({ select: () => ({ lean: async () => record(country) }) }) },
     });
     return history.getTripSummary("user", "trip");
   };

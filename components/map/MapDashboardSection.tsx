@@ -26,16 +26,12 @@ import {
   type TripTrafficResult,
 } from "@/lib/routing";
 import { createPlannerTrafficCache } from "@/lib/planner-traffic";
-import type {
-  TripLocation,
-  TripValidationErrors,
-  ValidatedTripInput,
-} from "@/lib/trip-input";
+import type { TripLocation } from "@/lib/trip-input";
 import { describeAccessGap } from "@/lib/route-access";
 import { describeTollDetour } from "@/lib/route-comparison";
 import { formatTripDateTime } from "@/lib/trip-time";
 import { canRequestTraffic, describeTrafficUnavailable } from "@/lib/feature-messages";
-import { readJson } from "@/lib/read-json";
+import { rememberRouteLine } from "@/lib/known-routes";
 import { getErrorMessage } from "@/lib/request-error";
 import StatusMessage from "@/components/ui/status-message";
 import type { RestoredPlannerTrip } from "@/lib/planner-restore";
@@ -54,16 +50,6 @@ type TrafficDeparture = {
   /** The IANA zone at the origin, which that instant is shown in. */
   timeZone: string;
 };
-
-type TripValidationResponse =
-  | {
-      success: true;
-      data: ValidatedTripInput;
-    }
-  | {
-      success: false;
-      errors: TripValidationErrors;
-    };
 
 type Props = {
   plannerHeader?: React.ReactNode;
@@ -88,21 +74,6 @@ type Props = {
   showFarePreview?: boolean;
   restoreError?: boolean;
 };
-
-function getFirstValidationError(errors: TripValidationErrors) {
-  const firstStopError = errors.stops?.find(Boolean);
-
-  return (
-    errors.origin ??
-    errors.destination ??
-    firstStopError ??
-    errors.passengerCount ??
-    errors.departureMode ??
-    errors.scheduledAt ??
-    errors.avoidTolls ??
-    "Please check your trip details."
-  );
-}
 
 const RouteMap = dynamic(() => import("./RouteMap"), {
   ssr: false,
@@ -251,6 +222,7 @@ function Planner({
 
     try {
       const saved = await save;
+      if (saved) router.refresh();
       if (routeSelectRef.current !== selectId) return;
       setRouteSaveStatus(saved?.vehicleChoiceCleared ? "saved_vehicle_cleared" : "saved");
     } catch (err) {
@@ -347,55 +319,21 @@ function Planner({
     setLoading(true);
 
     try {
-      const validationResponse = await fetch("/api/trip-input/validate", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        signal: search.signal,
-        body: JSON.stringify({
-          origin: values.origin,
-          destination: values.destination,
-          stops: values.stops,
-          passengerCount: values.passengerCount,
-          avoidTolls: values.avoidTolls,
-          departureMode: values.departureMode,
-          scheduledLocal: values.scheduledLocal,
-          country,
-        }),
-      });
-
-      const validation =
-        await readJson<TripValidationResponse>(validationResponse);
-
-      if (!validationResponse.ok || !validation.success) {
-        throw new Error(
-          validation.success
-            ? "Please check your trip details."
-            : getFirstValidationError(validation.errors)
-        );
-      }
-
-      const originPt = validation.data.origin;
-      const destPt = validation.data.destination;
-      const stopPts = validation.data.stops;
-
-      const result = await fetchRoutes(originPt, destPt, stopPts, {
-        passengerCount: validation.data.passengerCount,
-        avoidTolls: validation.data.avoidTolls,
-        departureMode: validation.data.departureMode,
-        scheduledAt: validation.data.scheduledAt ?? null,
-        signal: search.signal,
-      });
+      // The server checks the trip and finds its routes in one request.
+      const result = await fetchRoutes(values, search.signal);
+      const { trip } = result;
 
       if (search.signal.aborted) return;
 
-      setOrigin(originPt);
-      setDestination(destPt);
-      setStops(stopPts);
-      setPassengerCount(validation.data.passengerCount);
+      // The search is a new record, so pages kept from before it are out of
+      // date. This planner keeps what is on it.
+      router.refresh();
+      setOrigin(trip.origin);
+      setDestination(trip.destination);
+      setStops(trip.stops);
+      setPassengerCount(trip.passengerCount);
       setRoutes(result.routes);
-      setAvoidedTolls(validation.data.avoidTolls);
+      setAvoidedTolls(trip.avoidTolls);
       setSearchSequence((sequence) => sequence + 1);
       setRouteChanged(false);
       setTripHistoryId(result.tripHistoryId);
@@ -404,9 +342,9 @@ function Planner({
       );
       const firstRoute = result.routes[0] ?? null;
       const departure = {
-        departureMode: validation.data.departureMode,
-        scheduledAt: validation.data.scheduledAt ?? null,
-        timeZone: validation.data.timeZone,
+        departureMode: trip.departureMode,
+        scheduledAt: trip.scheduledAt ?? null,
+        timeZone: trip.timeZone,
       } satisfies TrafficDeparture;
       setActiveRouteId(firstRoute?.id ?? null);
       setTrafficDeparture(departure);
@@ -465,6 +403,7 @@ function Planner({
 
   function handleViewFares() {
     if (!fareRoute || !tripHistoryId) return;
+    rememberRouteLine(tripHistoryId, fareRoute);
     const params = new URLSearchParams({
       tripHistoryId,
       routeId: fareRoute.id,

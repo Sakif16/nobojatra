@@ -204,17 +204,15 @@ test("a forecast does not change a fare", () => {
   assert.equal(adjust({ ...storm, kind: "forecast" }), null);
 });
 
-test("the severity rule's limit is real, and the screens say so", () => {
+test("heavy rain on its own rates as moderate, and a reading says whether it is a forecast", () => {
   const { calculateWeatherSeverity } = load("lib/weather.ts");
-  const { WEATHER_SEVERITY_LIMITS, getWeatherReadingLabel } = load("lib/weather-reading.ts");
+  const { getWeatherReadingLabel } = load("lib/weather-reading.ts");
 
   // Torrential rain with calm wind and clear visibility: only "moderate".
   assert.deepEqual(
     calculateWeatherSeverity({ precipitationMmPerHour: 30, windKmh: 5, visibilityMeters: 10_000 }),
     { severityScore: 5, severityBand: "moderate" },
   );
-  assert.match(WEATHER_SEVERITY_LIMITS, /heavy rain on its own rates as moderate/);
-  assert.match(WEATHER_SEVERITY_LIMITS, /not a safety assessment/);
 
   assert.equal(getWeatherReadingLabel({ kind: "current" }, "Asia/Dhaka"), "Current conditions");
   assert.equal(getWeatherReadingLabel({}, "Asia/Dhaka"), "Current conditions");

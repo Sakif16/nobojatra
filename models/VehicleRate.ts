@@ -5,13 +5,13 @@ import { COUNTRY_OPTIONS, DEFAULT_COUNTRY, type CountryCode } from '@/lib/countr
 // Not every provider operates in every country — the country field below is
 // what scopes them. Pathao and CNG are Bangladesh-only, Lyft is US-only and
 // Bolt is UK-only here; Uber is the one provider seeded in all three.
-export const VEHICLE_PROVIDERS = ['uber', 'pathao', 'cng', 'lyft', 'bolt'] as const
+const VEHICLE_PROVIDERS = ['uber', 'pathao', 'cng', 'lyft', 'bolt'] as const
 
 // Deliberately unchanged. The US and UK fleets reuse the existing classes —
 // `go` for the standard car, `xl` for the large one, `premier` for the premium
 // tier — because these names already describe a tier rather than a brand, and
 // because lib/fare-providers keys its weather multipliers off them.
-export const VEHICLE_TYPES = [
+const VEHICLE_TYPES = [
   'go',
   'moto',
   'premier',
@@ -21,10 +21,10 @@ export const VEHICLE_TYPES = [
   'xl',
 ] as const
 
-export type VehicleProvider = (typeof VEHICLE_PROVIDERS)[number]
-export type VehicleType = (typeof VEHICLE_TYPES)[number]
+type VehicleProvider = (typeof VEHICLE_PROVIDERS)[number]
+type VehicleType = (typeof VEHICLE_TYPES)[number]
 
-export interface IVehicleRate extends Document {
+interface IVehicleRate extends Document {
   country: CountryCode
   provider: VehicleProvider
   vehicleType: VehicleType

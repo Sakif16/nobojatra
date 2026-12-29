@@ -59,9 +59,16 @@ const RouteSnapshotSchema = new Schema(
       max: 1,
       default: undefined,
     },
+    // The route on the map, in the compact form lib/route-line writes. Only
+    // routeOptions have one: selectedRoute is one of them, found by its ID.
+    line: {
+      type: String,
+      default: undefined,
+    },
+    // The same as a list of points, on trips saved before `line`.
     coords: {
       type: [[Number]],
-      default: [],
+      default: undefined,
     },
     legs: {
       type: [Schema.Types.Mixed],
@@ -192,7 +199,6 @@ const TripHistorySchema = new Schema(
     userId: {
       type: String,
       required: true,
-      index: true,
     },
     routeId: {
       type: Schema.Types.ObjectId,

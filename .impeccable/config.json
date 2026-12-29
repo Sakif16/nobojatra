@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "arial",
+        "files": [
+          "lib/email.ts"
+        ],
+        "createdAt": "2026-12-29T16:02:28.548Z",
+        "reason": "Claude decided: email HTML in lib/email.ts needs a font installed on every device, since mail apps often block web fonts"
+      }
+    ]
+  }
+}

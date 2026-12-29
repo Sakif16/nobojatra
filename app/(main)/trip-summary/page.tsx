@@ -1,7 +1,9 @@
 import type { Metadata } from 'next'
 import { redirect } from 'next/navigation'
-import TripSummary from '@/components/TripSummary'
+import TripSummary, { type TripSummaryResponse } from '@/components/TripSummary'
+import { loadForPage } from '@/lib/page-data'
 import { getRequestSession } from '@/lib/request-context'
+import { getTripSummary } from '@/lib/trip-history'
 
 export const metadata: Metadata = { title: 'Trip plan' }
 
@@ -20,5 +22,10 @@ export default async function TripSummaryPage({ searchParams }: Props) {
 
   if (!tripHistoryId) redirect('/')
 
-  return <TripSummary tripHistoryId={tripHistoryId} viewMode={source === 'history' ? 'history' : 'confirmed'} />
+  const initial = await loadForPage<TripSummaryResponse>('trip-summary', async () => {
+    const trip = await getTripSummary(session.user.id, tripHistoryId)
+    return trip && { trip }
+  })
+
+  return <TripSummary tripHistoryId={tripHistoryId} initial={initial} viewMode={source === 'history' ? 'history' : 'confirmed'} />
 }

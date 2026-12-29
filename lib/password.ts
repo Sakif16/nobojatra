@@ -4,12 +4,12 @@
  * adapter enforces the minimum length. Keeping the list here means the signup,
  * reset, and any future password form all describe the same rule.
  */
-export const PASSWORD_MIN_LENGTH = 8;
+const PASSWORD_MIN_LENGTH = 8;
 
 export const PASSWORD_REQUIREMENT_MESSAGE =
   "Password must be at least 8 characters and include at least one number.";
 
-export type PasswordRule = {
+type PasswordRule = {
   id: string;
   label: string;
   test: (password: string) => boolean;

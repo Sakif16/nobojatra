@@ -12,8 +12,8 @@ export type LocationPrediction = {
 };
 
 // The model + its dependencies (@tensorflow/tfjs) are a large bundle with no
-// reason to load on every page — this is only pulled in the first time
-// someone actually opens the photo-upload modal.
+// reason to load on every page — this is only pulled in once someone opens
+// the photo-upload modal (see preloadLocationModel).
 let modelPromise: Promise<{
   predict: (
     image: HTMLImageElement | HTMLCanvasElement | HTMLVideoElement,
@@ -33,17 +33,29 @@ function getModelBaseUrl() {
 
 // Loads the model exactly once and caches the promise — every subsequent
 // call (re-opening the modal, classifying a second image) reuses it instead
-// of re-downloading model.json/weights.bin/metadata.json each time.
+// of re-downloading model.json/weights.bin/metadata.json each time. A failed
+// load is forgotten, so the next photo tries again instead of failing for good.
 async function getModel() {
   if (!modelPromise) {
     modelPromise = (async () => {
       const tmImage = await import("@teachablemachine/image");
       const baseUrl = getModelBaseUrl();
       return tmImage.load(`${baseUrl}model.json`, `${baseUrl}metadata.json`);
-    })();
+    })().catch((error) => {
+      modelPromise = null;
+      throw error;
+    });
   }
 
   return modelPromise;
+}
+
+/**
+ * Starts the download while the user is still choosing a photo. A failure is
+ * not reported here: classifying the photo tries again and says so.
+ */
+export function preloadLocationModel() {
+  void getModel().catch(() => {});
 }
 
 /**

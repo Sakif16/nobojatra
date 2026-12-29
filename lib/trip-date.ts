@@ -9,7 +9,7 @@ import { formatLocalDateTime } from "@/lib/trip-time";
  * to go by when the search was made, so a trip searched for on 30 November
  * and leaving on 1 December counted as a November trip.
  */
-export type DatedRecord = {
+type DatedRecord = {
   departureMode?: unknown;
   scheduledAt?: unknown;
   createdAt?: unknown;

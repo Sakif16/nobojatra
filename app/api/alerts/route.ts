@@ -1,4 +1,5 @@
 import { auth } from "@/lib/auth";
+import { withRequestLogging } from "@/lib/error-reporting";
 import { listAlerts, MAX_ALERT_PAGE_SIZE } from "@/lib/alerts";
 import { NextRequest, NextResponse } from "next/server";
 
@@ -8,7 +9,7 @@ import { NextRequest, NextResponse } from "next/server";
 // surfaced — unread and not currently snoozed — because that is what the
 // notification center shows. `includeHidden=1` returns dismissed and snoozed
 // alerts too, for a history view.
-export async function GET(req: NextRequest) {
+async function handleGet(req: NextRequest) {
   const session = await auth.api.getSession({ headers: req.headers });
 
   if (!session) {
@@ -40,3 +41,5 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json({ success: true, ...page });
 }
+
+export const GET = withRequestLogging("notifications", "mongodb", handleGet);

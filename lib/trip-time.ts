@@ -100,7 +100,7 @@ function toDate(value: Date | string) {
   return value instanceof Date ? value : new Date(value);
 }
 
-export type LocalDateTimeResult =
+type LocalDateTimeResult =
   | {
       ok: true;
       instant: Date;

@@ -74,7 +74,7 @@ async function addUsage(provider: Provider, day: string, calls: number) {
   const record = (await ProviderUsage.findOneAndUpdate(
     { provider, day },
     { $inc: { count: calls } },
-    { upsert: true, new: true },
+    { upsert: true, returnDocument: "after" },
   ).lean()) as { count?: number } | null;
 
   return record?.count ?? calls;
@@ -120,6 +120,72 @@ export async function spendProviderBudget(
   if (used > budget) {
     throw new ProviderBudgetError(provider, budget);
   }
+}
+
+/** How long a batched count may wait to be saved. */
+const BATCH_MS = 5_000;
+
+/**
+ * spendProviderBudget for calls that come dozens at a time, such as map tiles.
+ *
+ * It keeps count in memory and saves the total every few seconds, so a call
+ * doesn't wait for the database. The ceiling is the same. A server that stops
+ * loses at most the last few seconds of counting.
+ */
+export function createBatchedBudget(provider: Provider) {
+  // `saved` is the day's total as last read, and null until then.
+  let count = { day: "", saved: null as number | null, saving: 0, pending: 0 };
+  let reading: Promise<void> | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  async function save(target: typeof count) {
+    const calls = target.pending;
+    target.pending = 0;
+    target.saving += calls;
+    try {
+      await connectMongoDB();
+      target.saved = await addUsage(provider, target.day, calls);
+    } catch (error) {
+      // Counted with the next batch.
+      target.pending += calls;
+      console.warn(`Provider budget check failed for ${provider}:`, error);
+    } finally {
+      target.saving -= calls;
+    }
+  }
+
+  function saveSoon() {
+    timer ??= setTimeout(async () => {
+      const target = count;
+      await save(target);
+      timer = null;
+      if (target.pending > 0) saveSoon();
+    }, BATCH_MS);
+    timer.unref?.();
+  }
+
+  return async function spend() {
+    const day = new Date().toISOString().slice(0, 10);
+    if (count.day !== day) {
+      if (count.pending > 0) void save(count);
+      count = { day, saved: null, saving: 0, pending: 0 };
+      reading = null;
+    }
+
+    const today = count;
+    if (today.saved === null) {
+      reading ??= save(today).finally(() => { reading = null; });
+      await reading;
+    }
+
+    // A total that can't be read doesn't stop the call, as above.
+    const used = (today.saved ?? 0) + today.saving + today.pending;
+    const budget = getDailyBudget(provider);
+    if (used >= budget) throw new ProviderBudgetError(provider, budget);
+
+    today.pending += 1;
+    saveSoon();
+  };
 }
 
 /** What a user is told when a feature's provider allowance is spent. */

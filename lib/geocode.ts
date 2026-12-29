@@ -1,5 +1,6 @@
 import { readJson } from "@/lib/read-json";
 import { requestJson } from "@/lib/request-error";
+import { createTtlCache } from "@/lib/ttl-cache";
 
 export const PLACE_SEARCH_FALLBACK = "Unable to load suggestions.";
 
@@ -20,6 +21,15 @@ type ApiResponse<T> =
       message?: string;
     };
 
+// Deleting a letter asks for something that was on screen a moment ago.
+const recentSearches = createTtlCache<PlaceResult[]>({ ttlMs: 5 * 60_000, maxEntries: 50 });
+const searchKey = (query: string, country?: string) => `${country ?? ""}:${query.trim()}`;
+
+/** The answer to a search made in the last few minutes, if there was one. */
+export function getRecentPlaces(query: string, country?: string) {
+  return recentSearches.get(searchKey(query, country));
+}
+
 export async function searchPlaces(
   query: string,
   country?: string,
@@ -28,6 +38,9 @@ export async function searchPlaces(
   const normalizedQuery = query.trim();
 
   if (normalizedQuery.length < 2) return [];
+
+  const recent = getRecentPlaces(normalizedQuery, country);
+  if (recent) return recent;
 
   const url = new URL("/api/trip-input/autocomplete", window.location.origin);
   url.searchParams.set("query", normalizedQuery);
@@ -45,6 +58,7 @@ export async function searchPlaces(
     fallback: PLACE_SEARCH_FALLBACK,
   });
 
+  recentSearches.set(searchKey(normalizedQuery, country), payload.data);
   return payload.data;
 }
 

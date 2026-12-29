@@ -12,15 +12,15 @@ import { getLocalClock, getLocalDateKey } from "@/lib/trip-time";
  */
 
 /** Months that can be viewed, counting this one. */
-export const SUMMARY_MONTHS = 6;
+const SUMMARY_MONTHS = 6;
 
 /** The most plans read. Above this, there are no totals rather than partial ones. */
 export const MAX_SUMMARY_PLANS = 1_000;
 
 /** Below this many plans last month, one plan would be a swing of over a third. */
-export const MIN_PLANS_FOR_PERCENT = 3;
+const MIN_PLANS_FOR_PERCENT = 3;
 
-export const MAX_TOP_PAIRS = 3;
+const MAX_TOP_PAIRS = 3;
 
 export type PlanPlace = { label: string; lat: number; lng: number };
 
@@ -43,7 +43,7 @@ export type PlanRow = {
 /** A total, and how many plans it came from. */
 export type Coverage = { total: number; count: number };
 
-export type CurrencyFares = {
+type CurrencyFares = {
   /** Decides the currency. */
   country: CountryCode;
   plans: number;

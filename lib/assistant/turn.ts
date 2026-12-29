@@ -17,20 +17,20 @@ import type { AssistantCard, AssistantContext, AssistantEvent, AssistantMessage,
  */
 
 export const MAX_MODEL_CALLS = 4;
-export const MAX_TOOL_CALLS_PER_STEP = 2;
+const MAX_TOOL_CALLS_PER_STEP = 2;
 export const TURN_DEADLINE_MS = 45_000;
 
-export type TurnProfile = {
+type TurnProfile = {
   country: CountryCode;
   defaultPassengers: number;
   priority: string;
   savedPlaces: SavedPlace[];
 };
 
-export type TurnUsage = { calls: number; input: number; output: number };
+type TurnUsage = { calls: number; input: number; output: number };
 
 /** What a turn leaves behind, to be stored with the chat. */
-export type TurnResult = {
+type TurnResult = {
   usage: TurnUsage;
   reply: string;
   cards: AssistantCard[];

@@ -31,7 +31,7 @@ const MessageSchema = new Schema(
 
 const AssistantConversationSchema = new Schema(
   {
-    userId: { type: String, required: true, index: true },
+    userId: { type: String, required: true },
     country: { type: String, enum: COUNTRY_OPTIONS, required: true },
     title: { type: String, required: true },
     messages: { type: [MessageSchema], default: [] },
