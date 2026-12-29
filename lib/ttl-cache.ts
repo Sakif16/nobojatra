@@ -27,7 +27,7 @@ export function createTtlCache<T>({
       return entry.value;
     },
 
-    set(key: string, value: T, now = Date.now()) {
+    set(key: string, value: T, now = Date.now(), keepFor = ttlMs) {
       // Re-inserting moves the key to the end, so the first key is always the
       // one written longest ago.
       entries.delete(key);
@@ -42,11 +42,49 @@ export function createTtlCache<T>({
         entries.delete(oldest);
       }
 
-      entries.set(key, { value, expiresAt: now + ttlMs });
+      entries.set(key, { value, expiresAt: now + keepFor });
     },
 
     get size() {
       return entries.size;
+    },
+  };
+}
+
+/**
+ * A TTL cache that fetches what it doesn't have.
+ *
+ * Callers asking for the same key at once share one lookup, so two people
+ * opening the same trip cost one upstream call. A failure is never kept: the
+ * next caller tries again. `keepFor` can give some answers a different expiry.
+ */
+export function createLoadingCache<T>({
+  keepFor,
+  ...options
+}: {
+  ttlMs: number;
+  maxEntries: number;
+  keepFor?: (value: T) => number;
+}) {
+  const values = createTtlCache<{ value: T }>(options);
+  const pending = new Map<string, Promise<T>>();
+
+  return {
+    load(key: string, fetchValue: () => Promise<T>, now = Date.now()): Promise<T> {
+      const cached = values.get(key, now);
+      if (cached) return Promise.resolve(cached.value);
+
+      const loading = pending.get(key);
+      if (loading) return loading;
+
+      const lookup = fetchValue()
+        .then((value) => {
+          values.set(key, { value }, now, keepFor?.(value));
+          return value;
+        })
+        .finally(() => pending.delete(key));
+      pending.set(key, lookup);
+      return lookup;
     },
   };
 }

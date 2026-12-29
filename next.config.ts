@@ -36,10 +36,17 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
-  // The ranking page used to be called "Best Options". Links saved under the
-  // old address still arrive, query string included.
+  experimental: {
+    // Going back to a tab within 30 seconds shows it at once, without asking
+    // the server. Anything that changes stored data calls router.refresh(),
+    // which clears these pages, so only a change made on another device can be
+    // missed, and for no longer than that.
+    staleTimes: { dynamic: 30 },
+  },
+  // Ranking rides used to be a page of its own, under two names. Links saved
+  // under either land on the fares page in that order, for the same trip.
   async redirects() {
-    return [{ source: "/best-options", destination: "/ranked-options", permanent: true }];
+    return ["/best-options", "/ranked-options"].map((source) => ({ source, destination: "/fares?sort=best", permanent: true }));
   },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];

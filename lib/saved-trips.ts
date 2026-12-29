@@ -9,6 +9,7 @@
 import "server-only";
 
 import {
+  DEFAULT_COUNTRY,
   getCountryConfig,
   getTripTimeZone,
   resolveCountry,
@@ -122,6 +123,11 @@ export function serializeSavedTrip(record: StoredSavedTrip): SavedTripDetail {
 
 // ── Reads ──────────────────────────────────────────────────────────────────
 
+/** A trip saved before the country was stored has none, and counts as Bangladesh's. */
+function inCountry(userId: string, country: CountryCode) {
+  return { userId, country: country === DEFAULT_COUNTRY ? { $in: [country, null] } : country };
+}
+
 /**
  * The user's saved trips in one country, newest first.
  *
@@ -129,10 +135,7 @@ export function serializeSavedTrip(record: StoredSavedTrip): SavedTripDetail {
  * created in, and showing a Dhaka trip to someone planning in London means
  * offering a trip they cannot currently plan.
  *
- * The country match happens in JS, not in the query, so trips written before
- * the field existed still count as BD — the same rule resolveCountry applies
- * everywhere else. The cap keeps the result set small enough for this to be
- * cheaper than a second index.
+ * The { userId, country, name } index answers this.
  */
 export async function listSavedTrips(
   userId: string,
@@ -140,22 +143,16 @@ export async function listSavedTrips(
 ): Promise<SavedTripDetail[]> {
   await dbConnect();
 
-  const records = (await SavedTrip.find({ userId })
+  const records = (await SavedTrip.find(inCountry(userId, country))
     .sort({ createdAt: -1 })
     .lean()) as StoredSavedTrip[];
 
-  return records
-    .filter((record) => resolveCountry(record.country) === country)
-    .map((record) => serializeSavedTrip(record));
+  return records.map(serializeSavedTrip);
 }
 
 /** Saved trips the user already has in one country, for the cap check. */
-async function countSavedTripsInCountry(userId: string, country: CountryCode) {
-  const records = (await SavedTrip.find({ userId })
-    .select("country")
-    .lean()) as { country?: unknown }[];
-
-  return records.filter((record) => resolveCountry(record.country) === country).length;
+function countSavedTripsInCountry(userId: string, country: CountryCode) {
+  return SavedTrip.countDocuments(inCountry(userId, country));
 }
 
 /**
@@ -163,13 +160,11 @@ async function countSavedTripsInCountry(userId: string, country: CountryCode) {
  * it is ranked oldest first.
  */
 async function isOverCap(userId: string, country: CountryCode, savedTripId: unknown) {
-  const records = (await SavedTrip.find({ userId })
-    .select("country")
+  const records = (await SavedTrip.find(inCountry(userId, country))
+    .select("_id")
     .sort({ _id: 1 })
-    .lean()) as { _id: unknown; country?: unknown }[];
-  const position = records
-    .filter((record) => resolveCountry(record.country) === country)
-    .findIndex((record) => String(record._id) === String(savedTripId));
+    .lean()) as { _id: unknown }[];
+  const position = records.findIndex((record) => String(record._id) === String(savedTripId));
 
   return position >= MAX_SAVED_TRIPS;
 }
@@ -289,14 +284,18 @@ export type SavedTripPatch = {
   expectedUpdatedAt?: string;
 };
 
+/**
+ * Changes a saved trip. `getPatch` is given the trip as stored and answers with
+ * what to change, so an edit reads it once. If it throws, nothing is saved.
+ */
 export async function updateSavedTrip({
   userId,
   savedTripId,
-  patch,
+  getPatch,
 }: {
   userId: string;
   savedTripId: string;
-  patch: SavedTripPatch;
+  getPatch: (current: SavedTripDetail) => SavedTripPatch;
 }): Promise<SavedTripDetail | null> {
   if (!Types.ObjectId.isValid(savedTripId)) return null;
 
@@ -305,6 +304,9 @@ export async function updateSavedTrip({
   const record = await SavedTrip.findOne({ _id: savedTripId, userId });
 
   if (!record) return null;
+
+  const before = serializeSavedTrip(record.toObject() as StoredSavedTrip);
+  const patch = getPatch(before);
 
   if (
     patch.expectedUpdatedAt !== undefined &&
@@ -335,7 +337,7 @@ export async function updateSavedTrip({
 
   const trip = serializeSavedTrip(record.toObject() as StoredSavedTrip);
   // Its reminder is for a time where the trip starts, which may have moved.
-  if (patch.trip) await updateSavedTripReminderZone(userId, savedTripId, trip.timeZone);
+  if (trip.timeZone !== before.timeZone) await updateSavedTripReminderZone(userId, savedTripId, trip.timeZone);
 
   return trip;
 }

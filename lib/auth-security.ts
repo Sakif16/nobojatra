@@ -24,6 +24,9 @@ export function getAuthSecurityOptions(env: Record<string, string | undefined>) 
       cookieCache: { enabled: false },
     },
     advanced: {
+      // Reads a session and its user in one database trip instead of two, on
+      // every signed-in request.
+      database: { joins: true },
       useSecureCookies: env.NODE_ENV === "production" || env.BETTER_AUTH_URL?.startsWith("https://") === true,
       defaultCookieAttributes: { httpOnly: true, sameSite: "lax" as const, path: "/" },
       crossSubDomainCookies: { enabled: false },

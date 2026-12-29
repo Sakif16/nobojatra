@@ -1,4 +1,5 @@
 import { auth } from "@/lib/auth";
+import { withRequestLogging } from "@/lib/error-reporting";
 import { fetchNominatimJson, getNominatimConfig, NominatimError } from "@/lib/nominatim";
 import { createRateLimiter, getRateLimitHeaders } from "@/lib/rate-limit";
 import { createTtlCache } from "@/lib/ttl-cache";
@@ -25,7 +26,7 @@ const locationCache = createTtlCache<ResolvedLocation>({
   maxEntries: 500,
 });
 
-export async function GET(req: NextRequest) {
+async function handleGet(req: NextRequest) {
   const session = await auth.api.getSession({ headers: req.headers });
 
   if (!session) {
@@ -132,3 +133,5 @@ export async function GET(req: NextRequest) {
     );
   }
 }
+
+export const GET = withRequestLogging("current-location", "nominatim", handleGet);

@@ -646,6 +646,13 @@ async function getTraffic(
       return locate(name, country, context);
     };
     const tripQuery = { origin, destination, leaveAt: when || "now" };
+    // Both ends are looked up together, taking them to be in the same country.
+    // The far end is looked up again if the start turns out to be elsewhere.
+    const expected = isCountryCode(args.country) ? args.country : context.country;
+    const expectedEnd = !query && COUNTRY_CONFIG[expected].liveTraffic && features.liveTraffic
+      ? locateEnd("destination", destination, expected)
+      : null;
+    expectedEnd?.catch(() => {});
     const start = await locateEnd("origin", query || origin, args.country);
     if (!start.ok) return query ? locationFailure(start, context) : trafficLocationFailure(start, context, "origin", tripQuery);
     const { place, country, label } = start.location;
@@ -663,7 +670,7 @@ async function getTraffic(
       });
     }
 
-    const end = await locateEnd("destination", destination, country);
+    const end = await (expectedEnd && country === expected ? expectedEnd : locateEnd("destination", destination, country));
     if (!end.ok) return trafficLocationFailure(end, context, "destination", { ...tripQuery, originPlace: place });
     if (place.lat === end.location.place.lat && place.lng === end.location.place.lng) {
       return unavailable("Choose two different places for route traffic.");

@@ -107,7 +107,7 @@ test("the setup covers every required and optional variable", () => {
 
 test("profile rendering uses the shared read, and unavailable photo search explains its disabled controls", () => {
   const profile = read("app/(main)/profile/page.tsx");
-  assert.match(profile, /await getRequestProfile\(session.user.id\)/);
+  assert.match(profile, /getRequestProfile\(session.user.id\)/);
   assert.doesNotMatch(profile, /UserProfile\.|dbConnect/);
   const context = read("lib/request-context.ts");
   assert.match(context, /getRequestSession = cache\(/);

@@ -21,20 +21,22 @@ import {
   type NormalizedWeather,
   type WeatherPoint,
 } from "@/lib/weather";
+import { readRouteCoords } from "@/lib/route-line";
 import TripHistory from "@/models/TripHistory";
 
 export type StoredLocation = { label?: unknown; lat?: unknown; lng?: unknown };
-export type StoredRoute = {
+type StoredRoute = {
   routeId?: unknown;
   distanceKm?: unknown;
   travelDurationMin?: unknown;
   dwellDurationMin?: unknown;
   durationMin?: unknown;
+  line?: unknown;
   coords?: unknown;
   legs?: unknown;
   tollShare?: unknown;
 };
-export type StoredTripHistory = {
+type StoredTripHistory = {
   country?: unknown;
   origin?: StoredLocation;
   destination?: StoredLocation;
@@ -44,7 +46,6 @@ export type StoredTripHistory = {
   scheduledAt?: unknown;
   timeZone?: unknown;
   routeOptions?: StoredRoute[];
-  selectedRoute?: StoredRoute | null;
 };
 export type MapPoint = { lat: number; lng: number; label: string };
 export type RouteLeg = {
@@ -68,13 +69,13 @@ export type VehicleRateDocument = {
   maxPassengers: number;
   comfortScore: number;
 };
-export type LatLngTuple = [number, number];
-export type FareWeather = NormalizedWeather & {
+type LatLngTuple = [number, number];
+type FareWeather = NormalizedWeather & {
   // This persisted enum still uses the old name for a fallback in any country.
   source: "route_midpoint" | "dhaka_fallback";
 };
 
-export type FareTripContext = {
+type FareTripContext = {
   trip: StoredTripHistory;
   selectedRoute: StoredRoute;
   country: CountryCode;
@@ -178,15 +179,6 @@ function getRouteTravelDurationMin(route: StoredRoute, totalDurationMin: number)
   return Math.max(1, totalDurationMin - getRouteDwellDurationMin(route));
 }
 
-export function normalizeRouteCoords(coords: unknown): LatLngTuple[] {
-  if (!Array.isArray(coords)) return [];
-  return coords.filter((coord): coord is LatLngTuple => {
-    if (!Array.isArray(coord) || coord.length < 2) return false;
-    const [lat, lng] = coord;
-    return typeof lat === "number" && Number.isFinite(lat) && typeof lng === "number" && Number.isFinite(lng);
-  });
-}
-
 function distanceMeters(first: LatLngTuple, second: LatLngTuple) {
   const earthRadiusMeters = 6_371_000;
   const toRadians = (degrees: number) => (degrees * Math.PI) / 180;
@@ -239,19 +231,23 @@ function getDepartureOptions(trip: StoredTripHistory): DepartureOptions {
   return { mode: "now" };
 }
 
-export async function loadFareTripContext(
-  userId: string,
-  tripHistoryId: string,
-  routeId: string,
-): Promise<FareTripLoadResult> {
+/** A trip this user owns, with its routes. */
+export async function loadStoredTrip(userId: string, tripHistoryId: string) {
   await connectMongoDB();
-  const trip = (await TripHistory.findOne({ _id: tripHistoryId, userId }).lean()) as StoredTripHistory | null;
+  return (await TripHistory.findOne({ _id: tripHistoryId, userId })
+    .select("country origin destination stops passengerCount departureMode scheduledAt timeZone routeOptions")
+    .lean()) as StoredTripHistory | null;
+}
+
+export async function loadFareTripContext(userId: string, tripHistoryId: string, routeId: string) {
+  return getFareTripContext(await loadStoredTrip(userId, tripHistoryId), routeId);
+}
+
+export function getFareTripContext(trip: StoredTripHistory | null, routeId: string): FareTripLoadResult {
   if (!trip) return { ok: false, status: 404, message: "Trip history was not found." };
 
   const routeOptions = Array.isArray(trip.routeOptions) ? trip.routeOptions : [];
-  const selectedRoute =
-    routeOptions.find((route) => route.routeId === routeId) ??
-    (trip.selectedRoute?.routeId === routeId ? trip.selectedRoute : null);
+  const selectedRoute = routeOptions.find((route) => route.routeId === routeId);
   if (!selectedRoute) return { ok: false, status: 404, message: "Route was not found for this trip." };
 
   const distanceKm = selectedRoute.distanceKm;
@@ -265,7 +261,7 @@ export async function loadFareTripContext(
     return { ok: false, status: 422, message: "Stored trip route is missing fare metrics." };
   }
 
-  const routeCoords = normalizeRouteCoords(selectedRoute.coords);
+  const routeCoords = readRouteCoords(selectedRoute);
   const country = resolveCountry(trip.country);
   const departure = getDepartureOptions(trip);
   const start = routeCoords[0]

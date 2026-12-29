@@ -30,7 +30,6 @@
   --accent: oklch(0.9605 0.0210 67.5744);
   --accent-foreground: oklch(0.5695 0.1431 49.5478);
   --destructive: oklch(0.6091 0.2110 32.8375);
-  --destructive-foreground: oklch(1.0000 0 0);
   --destructive-text: oklch(0.5200 0.1900 33.0000);
   /* Meaning colours: traffic levels, risk, "Best for" and pros. Every use
      also carries a text label, so none of them carries meaning alone. */
@@ -44,20 +43,6 @@
   --ring: oklch(0.6205 0.1571 49.3264);
   --route-accent: var(--primary);
   --route-accent-glow: color-mix(in oklch, var(--route-accent), transparent 65%);
-  --route-accent-foreground: var(--primary-foreground);
-  --chart-1: oklch(0.6205 0.1571 49.3264);
-  --chart-2: oklch(0.7344 0.1333 71.6718);
-  --chart-3: oklch(0.7394 0.1343 89.5511);
-  --chart-4: oklch(0.7012 0.1421 46.0135);
-  --chart-5: oklch(0.6578 0.1906 37.7857);
-  --sidebar: oklch(0.9719 0.0039 84.5617);
-  --sidebar-foreground: oklch(0.3277 0.0337 56.7692);
-  --sidebar-primary: oklch(0.6205 0.1571 49.3264);
-  --sidebar-primary-foreground: oklch(0.9865 0.0029 84.5590);
-  --sidebar-accent: oklch(0.9320 0.0184 76.5499);
-  --sidebar-accent-foreground: oklch(0.5174 0.1287 49.8209);
-  --sidebar-border: oklch(0.9130 0.0111 76.5933);
-  --sidebar-ring: oklch(0.6205 0.1571 49.3264);
   --font-sans: var(--font-inter), Inter, sans-serif;
   --font-serif: Georgia, serif;
   --font-mono: Monaco, monospace;
@@ -97,7 +82,6 @@
   --accent: oklch(0.3172 0.0402 65.5204);
   --accent-foreground: oklch(0.8627 0.1003 75.1332);
   --destructive: oklch(0.5523 0.1749 33.1738);
-  --destructive-foreground: oklch(0.9865 0.0029 84.5590);
   /* --destructive is a fill. As text on its own 20% tint it measured 2.72:1;
      this lighter red is 5.4:1 there and 4.8:1 on the 25% hover tint. */
   --destructive-text: oklch(0.7800 0.1300 33.0000);
@@ -112,20 +96,6 @@
   --ring: oklch(0.7562 0.1438 62.2270);
   --route-accent: var(--primary);
   --route-accent-glow: color-mix(in oklch, var(--route-accent), transparent 65%);
-  --route-accent-foreground: var(--primary-foreground);
-  --chart-1: oklch(0.7562 0.1438 62.2270);
-  --chart-2: oklch(0.7694 0.1414 80.4473);
-  --chart-3: oklch(0.6465 0.1838 42.2218);
-  --chart-4: oklch(0.8152 0.1048 91.5138);
-  --chart-5: oklch(0.6903 0.1800 38.4393);
-  --sidebar: oklch(0.2189 0.0187 57.0961);
-  --sidebar-foreground: oklch(0.9293 0.0098 84.5761);
-  --sidebar-primary: oklch(0.7562 0.1438 62.2270);
-  --sidebar-primary-foreground: oklch(0.1594 0.0102 57.7518);
-  --sidebar-accent: oklch(0.3053 0.0258 57.1114);
-  --sidebar-accent-foreground: oklch(0.9354 0.0196 84.5902);
-  --sidebar-border: oklch(0.3451 0.0245 57.3378);
-  --sidebar-ring: oklch(0.7562 0.1438 62.2270);
   --font-sans: var(--font-inter), Inter, sans-serif;
   --font-serif: Georgia, serif;
   --font-mono: Monaco, monospace;
@@ -162,7 +132,6 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
-  --color-destructive-foreground: var(--destructive-foreground);
   --color-destructive-text: var(--destructive-text);
   --color-status-good: var(--status-good);
   --color-status-warn: var(--status-warn);
@@ -174,20 +143,6 @@
   --color-ring: var(--ring);
   --color-route-accent: var(--route-accent);
   --color-route-accent-glow: var(--route-accent-glow);
-  --color-route-accent-foreground: var(--route-accent-foreground);
-  --color-chart-1: var(--chart-1);
-  --color-chart-2: var(--chart-2);
-  --color-chart-3: var(--chart-3);
-  --color-chart-4: var(--chart-4);
-  --color-chart-5: var(--chart-5);
-  --color-sidebar: var(--sidebar);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-ring: var(--sidebar-ring);
 
   --font-sans: var(--font-sans);
   --font-mono: var(--font-mono);

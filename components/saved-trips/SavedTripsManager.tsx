@@ -2,6 +2,7 @@
 
 import { ArrowRight, Bell, CalendarPlus, MapPin, Pencil, Plus, Trash2 } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import WeeklyCalendarForm from "@/components/calendar/WeeklyCalendarForm";
 import ReminderForm, { ReminderSummary } from "@/components/reminders/ReminderForm";
@@ -28,7 +29,7 @@ import { SkeletonRows } from "@/components/ui/skeleton";
 import { fieldClassName } from "@/components/ui/field-styles";
 import SelectField from "@/components/ui/select-field";
 
-type SavedTripsResponse = { trips?: SavedTripDetail[]; maxTrips?: number };
+export type SavedTripsResponse = { trips?: SavedTripDetail[]; maxTrips?: number };
 
 const LOAD_FALLBACK = "Something went wrong while loading your saved trips. Please try again.";
 const DELETE_FALLBACK = "Could not delete this trip. Please try again.";
@@ -43,9 +44,13 @@ const NO_TRIPS: SavedTripDetail[] = [];
  */
 export default function SavedTripsManager({
   savedPlaces,
+  initialTrips,
 }: {
   savedPlaces: SavedPlaceOption[];
+  /** The list, if the page loaded it. */
+  initialTrips?: SavedTripsResponse;
 }) {
+  const router = useRouter();
   // The list the API returns is scoped to this country, so both the subtitle
   // and the empty state have to name it — otherwise switching country looks
   // like the saved trips were lost.
@@ -55,6 +60,7 @@ export default function SavedTripsManager({
     "saved-trips",
     (signal) => requestJson<SavedTripsResponse>("/api/saved-trips", { signal, fallback: LOAD_FALLBACK }),
     LOAD_FALLBACK,
+    { initial: initialTrips },
   );
   // The list as changed here since it was loaded. It belongs to that load, so
   // loading again starts from what the server has.
@@ -91,6 +97,7 @@ export default function SavedTripsManager({
       await requestJson(`/api/saved-trips/${tripId}`, { method: "DELETE", fallback: DELETE_FALLBACK });
 
       changeTrips((current) => current.filter((trip) => trip.id !== tripId));
+      router.refresh();
       if (editingTrip?.id === tripId) {
         setEditingTrip(null);
         setShowForm(false);
@@ -179,6 +186,7 @@ export default function SavedTripsManager({
             // With no list loaded there is nothing to add it to, so load it.
             if (data) changeTrips((current) => editingTrip ? current.map((item) => item.id === trip.id ? trip : item) : [trip, ...current]);
             else retry();
+            router.refresh();
             // A new start can be in another time zone, which moves its reminder.
             if (editingTrip) reloadReminders();
             setEditingTrip(null);

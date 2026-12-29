@@ -10,6 +10,7 @@ import {
   useMap,
 } from "react-leaflet";
 import L from "leaflet";
+import "leaflet/dist/leaflet.css";
 import { Maximize2, TrafficCone } from "lucide-react";
 import AssistantWeatherCard from "@/components/assistant/AssistantWeatherCard";
 import { useServerFeatures } from "@/components/features/FeatureProvider";
@@ -124,7 +125,7 @@ const TOMTOM_ATTRIBUTION = '&copy; <a href="https://www.tomtom.com/">TomTom</a>'
 const FIT_PADDING = 48;
 
 /** The size of a card floating over the map's bottom-right corner. */
-export type MapOverlayReserve = { width: number; height: number };
+type MapOverlayReserve = { width: number; height: number };
 
 type Props = {
   square?: boolean;

@@ -10,7 +10,7 @@ function setup(document) {
     "@/models/TripHistory": {
       findOne: (query) => {
         calls.queries.push(query);
-        return { lean: async () => document };
+        return { select: () => ({ lean: async () => document }) };
       },
     },
     "@/lib/weather": {

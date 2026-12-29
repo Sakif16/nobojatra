@@ -432,7 +432,7 @@ test("the page shows the reminder first, and says what a missing note means", ()
   const load = bell.slice(bell.indexOf("const loadAlerts = useCallback("), bell.indexOf("const refreshCount = useCallback("));
   assert.ok(load.indexOf("showToast(newest)") > 0 && load.indexOf("showToast(newest)") < load.indexOf("void addWeather(alert)"));
   assert.doesNotMatch(bell, /await addWeather/);
-  const refresh = bell.slice(bell.indexOf("const refreshCount = useCallback("), bell.indexOf("useEffect(() => {\n    const poll"));
+  const refresh = bell.slice(bell.indexOf("const refreshCount = useCallback("), bell.indexOf("useEffect(() => {\n    let lastPolledAt"));
   assert.doesNotMatch(refresh, /weather/i);
   for (const file of [bell, center]) assert.match(file, /\{weatherNote && \(?[\s\S]{0,120}<CloudRain[^>]*aria-hidden/);
 

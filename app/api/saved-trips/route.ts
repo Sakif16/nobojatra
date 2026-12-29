@@ -1,4 +1,5 @@
 import { auth } from "@/lib/auth";
+import { withRequestLogging } from "@/lib/error-reporting";
 import { getUserCountry } from "@/lib/user-country";
 import {
   createSavedTrip,
@@ -44,7 +45,7 @@ function firstValidationError(errors: TripValidationErrors) {
   );
 }
 
-export async function GET(req: NextRequest) {
+async function handleGet(req: NextRequest) {
   const session = await auth.api.getSession({ headers: req.headers });
 
   if (!session) return unauthorized();
@@ -57,7 +58,7 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({ success: true, trips, maxTrips: MAX_SAVED_TRIPS });
 }
 
-export async function POST(req: NextRequest) {
+async function handlePost(req: NextRequest) {
   const session = await auth.api.getSession({ headers: req.headers });
 
   if (!session) return unauthorized();
@@ -149,3 +150,6 @@ export async function POST(req: NextRequest) {
     );
   }
 }
+
+export const GET = withRequestLogging("saved-trips", "mongodb", handleGet);
+export const POST = withRequestLogging("saved-trips", "mongodb", handlePost);

@@ -29,6 +29,9 @@ import Panel from "@/components/ui/panel";
 
 const LOAD_FALLBACK = "Could not load notifications. Please try again.";
 const POLL_INTERVAL_MS = 60_000;
+const FOCUS_POLL_GAP_MS = 15_000;
+// A saved plan's notification is written just after the save is answered.
+const SAVED_NOTIFICATION_DELAY_MS = 1_000;
 const NOTIFICATIONS_REFRESH_EVENT = "notifications:refresh";
 const TOAST_DURATION_MS = 5_500;
 const TOAST_RECENT_WINDOW_MS = 90_000;
@@ -312,8 +315,23 @@ export default function NotificationBell() {
   }, [loadAlerts, setUnreadCountValue]);
 
   useEffect(() => {
-    const poll = () => void refreshCount();
-    const surfaceLatest = () => void loadAlerts({ silent: true, surfaceLatest: true });
+    let lastPolledAt = 0;
+    const poll = () => {
+      lastPolledAt = Date.now();
+      void refreshCount();
+    };
+    // Coming back to the window checks at once, unless one has only just run.
+    const pollOnFocus = () => {
+      if (Date.now() - lastPolledAt >= FOCUS_POLL_GAP_MS) poll();
+    };
+    let surfacing: ReturnType<typeof setTimeout> | undefined;
+    const surfaceLatest = () => {
+      clearTimeout(surfacing);
+      surfacing = setTimeout(
+        () => void loadAlerts({ silent: true, surfaceLatest: true }),
+        SAVED_NOTIFICATION_DELAY_MS,
+      );
+    };
 
     // The first poll is scheduled rather than run inline: every state update
     // then originates from a timer or an event, which keeps the effect body
@@ -326,13 +344,14 @@ export default function NotificationBell() {
     }, POLL_INTERVAL_MS);
 
     window.addEventListener(NOTIFICATIONS_REFRESH_EVENT, surfaceLatest);
-    window.addEventListener("focus", poll);
+    window.addEventListener("focus", pollOnFocus);
 
     return () => {
       clearTimeout(initial);
+      clearTimeout(surfacing);
       clearInterval(interval);
       window.removeEventListener(NOTIFICATIONS_REFRESH_EVENT, surfaceLatest);
-      window.removeEventListener("focus", poll);
+      window.removeEventListener("focus", pollOnFocus);
     };
   }, [loadAlerts, refreshCount]);
 
@@ -380,7 +399,8 @@ export default function NotificationBell() {
   /**
    * Dismiss and snooze differ only in the action they send, and both remove the
    * alert from the panel — a snoozed alert is hidden until it re-surfaces, so
-   * leaving it on screen would misrepresent what just happened.
+   * leaving it on screen would misrepresent what just happened. It goes at
+   * once, while it is pending, and comes back if the server refuses.
    */
   async function mutateAlert(alertId: string, action: "read" | "snooze") {
     setPendingIds((ids) => [...ids, alertId]);
@@ -422,7 +442,10 @@ export default function NotificationBell() {
     }
   }
 
-  const badgeLabel = unreadCount > 99 ? "99+" : String(unreadCount);
+  // One being dismissed or snoozed is already gone, as far as the user can tell.
+  const shownAlerts = alerts.filter((alert) => !pendingIds.includes(alert.id));
+  const shownCount = Math.max(0, unreadCount - (alerts.length - shownAlerts.length));
+  const badgeLabel = shownCount > 99 ? "99+" : String(shownCount);
 
   return (
     <>
@@ -440,15 +463,15 @@ export default function NotificationBell() {
       <Popover.Root open={open} onOpenChange={handleOpenChange}>
         <Popover.Trigger
           aria-label={
-            unreadCount > 0
-              ? `Notifications, ${unreadCount} unread`
+            shownCount > 0
+              ? `Notifications, ${shownCount} unread`
               : "Notifications"
           }
           className="relative inline-flex size-11 shrink-0 items-center justify-center rounded-full border border-border bg-background text-foreground transition hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none lg:size-10"
         >
           <Bell className="size-4" aria-hidden />
 
-          {unreadCount > 0 && (
+          {shownCount > 0 && (
             <span
               aria-hidden
               className="absolute -top-1.5 -right-1.5 inline-flex min-w-4.5 items-center justify-center rounded-full bg-destructive px-1 text-xs font-semibold text-white tabular-nums"
@@ -463,13 +486,12 @@ export default function NotificationBell() {
             <Popover.Popup className="z-50 origin-top-right shadow-lg outline-none transition-[opacity,transform] duration-200 ease-out data-[ending-style]:translate-y-1 data-[ending-style]:scale-95 data-[ending-style]:opacity-0 data-[starting-style]:translate-y-1 data-[starting-style]:scale-95 data-[starting-style]:opacity-0">
               <Panel padding="none" className="overflow-hidden bg-popover text-popover-foreground">
               <NotificationCenter
-                alerts={alerts}
+                alerts={shownAlerts}
                 getWeatherNote={getWeatherNote}
                 loading={loading}
                 loadFailure={loadFailure}
                 actionError={actionError}
                 onRetry={() => void loadAlerts()}
-                pendingIds={pendingIds}
                 onDismiss={(id) => void mutateAlert(id, "read")}
                 onSnooze={(id) => void mutateAlert(id, "snooze")}
                 onDismissAll={() => void dismissAll()}

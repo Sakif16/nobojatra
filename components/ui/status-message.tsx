@@ -16,7 +16,7 @@ const TONE_STYLES = {
   success: "border border-primary/30 bg-primary/10 text-primary",
 } as const;
 
-export type StatusTone = keyof typeof TONE_STYLES;
+type StatusTone = keyof typeof TONE_STYLES;
 
 export default function StatusMessage({
   tone = "error",

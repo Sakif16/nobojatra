@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import ScheduledTripsList from "@/components/ScheduledTripsList";
+import type { RemindersResponse } from "@/components/reminders/RemindersProvider";
+import { loadForPage } from "@/lib/page-data";
+import { listReminders } from "@/lib/reminders";
 import { getRequestSession } from "@/lib/request-context";
 import { getScheduledTrips } from "@/lib/trip-history";
 
@@ -13,7 +16,10 @@ export default async function ScheduledTripsPage() {
     redirect("/signin");
   }
 
-  const trips = await getScheduledTrips(session.user.id);
+  const [trips, initialReminders] = await Promise.all([
+    getScheduledTrips(session.user.id),
+    loadForPage<RemindersResponse>("reminders", async () => ({ reminders: await listReminders(session.user.id) })),
+  ]);
 
-  return <ScheduledTripsList trips={trips} />;
+  return <ScheduledTripsList trips={trips} initialReminders={initialReminders} />;
 }

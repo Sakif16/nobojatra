@@ -44,6 +44,9 @@ test("list is country and owner scoped, newest first, capped across all countrie
     const chat = await storage.createChat("owner", index === 19 ? "US" : "BD", `chat ${index}`);
     docs.find((doc) => doc._id === chat.id).updatedAt = new Date(1000 + index);
   }
+  // Pruned once the new chat has been answered, not before.
+  assert.ok(await storage.loadChat("owner", oldest.id));
+  await storage.pruneChats("owner");
   assert.equal(await storage.loadChat("owner", oldest.id), null);
   assert.equal(docs.filter((doc) => doc.userId === "owner").length, 20);
   const listed = await storage.listChats("owner", "BD");
@@ -77,7 +80,11 @@ test("atomic appends keep concurrent messages in arrival order and enforce 50 me
     storage.appendTurn("owner", chat.id, turn("last")),
     storage.appendTurn("owner", chat.id, turn("overflow")),
   ]), [true, false]);
-  assert.equal((await storage.loadChat("owner", chat.id)).messages.length, 50);
+  // A reply needs the latest messages, and how many there are in all.
+  const latest = await storage.loadChat("owner", chat.id);
+  assert.deepEqual([latest.messages.length, latest.messageCount], [24, 50]);
+  assert.equal((await storage.loadChat("owner", chat.id, { whole: true })).messages.length, 50);
+  assert.equal((await storage.getChatDetail("owner", chat.id)).messages.length, 50);
 });
 
 test("model history contains the last text messages without cards, errors or stopped replies", () => {

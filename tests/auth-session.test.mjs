@@ -19,17 +19,12 @@ test("real auth recovers session reads and enforces cookie and password security
         ...options, emailAndPassword: { ...options.emailAndPassword, sendResetPassword: async ({ token }) => { resetToken = token; } },
       }) },
       "better-auth/api": requirePackage("better-auth/api"),
-      mongodb: {
-        MongoClient: class {
-          db() { return {}; }
-          async connect() {
-            if (mongoUnavailable) throw new Error("MongoDB primary unavailable");
-          }
-        },
-      },
+      mongoose: { connection: {} },
       "better-auth/adapters/mongodb": { mongodbAdapter: () => memoryAdapter(database) },
       "@/lib/account-cleanup": { deleteAccountData: async () => ({}) },
-      "@/lib/mongodb": { MONGODB_DB: "offline-test" },
+      "@/lib/mongodb": async () => {
+        if (mongoUnavailable) throw new Error("MongoDB primary unavailable");
+      },
     });
     const request = (path, body, cookie, extraHeaders = {}) => auth.handler(new Request(`https://demo.example/api/auth${path}`, {
       method: body ? "POST" : "GET",

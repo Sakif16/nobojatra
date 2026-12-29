@@ -22,7 +22,6 @@
 //   deletion. The account stays intact and retryable instead of becoming an
 //   unreachable pile of orphaned rows.
 import "server-only";
-import type { Db } from "mongodb";
 import mongoose from "mongoose";
 import dbConnect from "@/lib/mongodb";
 import Alert from "@/models/Alert";
@@ -35,7 +34,7 @@ import TripHistory from "@/models/TripHistory";
 import TripReminder from "@/models/TripReminder";
 import UserProfile from "@/models/UserProfile";
 
-export type AccountCleanupSummary = {
+type AccountCleanupSummary = {
   reminders: number;
   alerts: number;
   savedTrips: number;
@@ -62,14 +61,8 @@ const LEGACY_USER_COLLECTIONS = ["tripinputrequests"] as const;
 /**
  * Removes every non-auth document belonging to `userId`, plus the auth
  * `verification` rows Better Auth's own cascade leaves behind.
- *
- * `authDb` is passed in rather than imported so this module stays independent
- * of lib/auth.ts, which imports it.
  */
-export async function deleteAccountData(
-  userId: string,
-  authDb: Db,
-): Promise<AccountCleanupSummary> {
+export async function deleteAccountData(userId: string): Promise<AccountCleanupSummary> {
   await dbConnect();
 
   // TrafficData is keyed by routeId, not userId, so the owned route ids have
@@ -116,7 +109,7 @@ export async function deleteAccountData(
   // complete set. (The previous implementation used
   // `{ identifier: { $regex: userId } }`, which interpolated a value into a
   // regex for no benefit.)
-  const verification = await authDb
+  const verification = await appDb
     .collection("verification")
     .deleteMany({ value: userId });
 

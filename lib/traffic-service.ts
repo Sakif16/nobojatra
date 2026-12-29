@@ -245,7 +245,7 @@ function round1(value: number): number {
  *
  * = 50%
  */
-export function calculateCongestionIndex(
+function calculateCongestionIndex(
   durationInTrafficSec: number,
   baselineDurationSec: number
 ): number {
@@ -263,7 +263,7 @@ export function calculateCongestionIndex(
 /**
  * Converts congestion percentage into a congestion level.
  */
-export function getCongestionLevel(
+function getCongestionLevel(
   congestionIndexPercent: number
 ): CongestionLevel {
   if (
@@ -393,7 +393,7 @@ function getFriendlyTomTomMessage(
 }
 
 /** One TomTom route request returns a separate summary for each sampled leg. */
-export async function fetchLiveTrafficForLegs(
+async function fetchLiveTrafficForLegs(
   points: TrafficPoint[],
   departure: DepartureOptions,
   includeGeometry = false,

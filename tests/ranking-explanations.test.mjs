@@ -23,8 +23,8 @@ const option = (overrides) => ({
 });
 
 function rank(options, { congestionLevel = "low", weatherBand = "low", priority = "time" } = {}) {
-  const { rankRouteOptions } = load("lib/route-scoring.ts");
-  return rankRouteOptions({ options, baseDurationMin: 30, congestionLevel, weatherBand, priority });
+  const { rankRouteOptionsWithSummary } = load("lib/route-scoring.ts");
+  return rankRouteOptionsWithSummary({ options, baseDurationMin: 30, congestionLevel, weatherBand, priority }).ranked;
 }
 
 const COMPARATIVE = [
@@ -156,7 +156,7 @@ test("a vehicle's time is shown as an estimate, and a lone option gets no score"
 });
 
 test("the ranking is served with the fares, and the old page sends its links there", () => {
-  const api = fs.readFileSync(path.join(root, "app/api/fares/route.ts"), "utf8");
+  const api = fs.readFileSync(path.join(root, "lib/fares.ts"), "utf8");
   assert.match(api, /rankRouteOptionsWithSummary\(\{/);
   // With nothing to tell the options apart, none of them gets a place.
   assert.match(api, /rankingSummary\.comparable \? ranked : \[\]/);
@@ -164,8 +164,9 @@ test("the ranking is served with the fares, and the old page sends its links the
   assert.equal(fs.existsSync(path.join(root, "app/api/best-options/route.ts")), false);
   assert.equal(fs.existsSync(path.join(root, "components/map/TripProgress.tsx")), false);
 
-  const ranked = fs.readFileSync(path.join(root, "app/(main)/ranked-options/page.tsx"), "utf8");
-  assert.match(ranked, /redirect\(`\/fares\?\$\{new URLSearchParams\(\{[^}]*sort: "best"/);
+  const config = fs.readFileSync(path.join(root, "next.config.ts"), "utf8");
+  assert.match(config, /"\/ranked-options"/);
+  assert.match(config, /\/fares\?sort=best/);
 });
 
 test("every usable option is ranked, not just the top three", () => {

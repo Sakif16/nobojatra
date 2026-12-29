@@ -35,17 +35,17 @@ export type PlaceResolution =
   | { status: "none" }
   | { status: "error"; message: string };
 
-export type PlaceLookup =
+type PlaceLookup =
   | { status: "known"; place: ResolvedPlace }
   | { status: "results"; results: SearchResult[] }
   | { status: "error"; message: string };
 
-export type PlaceSearch = (query: string) => Promise<{ ok: true; results: SearchResult[] } | { ok: false; message: string }>;
+type PlaceSearch = (query: string) => Promise<{ ok: true; results: SearchResult[] } | { ok: false; message: string }>;
 
-export const CLEAR_LEAD = 0.1;
-export const MAX_CHOICES = 4;
-export const NEAR_KM = 40;
-export const SAME_PLACE_KM = 1;
+const CLEAR_LEAD = 0.1;
+const MAX_CHOICES = 4;
+const NEAR_KM = 40;
+const SAME_PLACE_KM = 1;
 
 /** Nominatim types that name an area people refer to by name. */
 const AREA_TYPES = new Set(["suburb", "neighbourhood", "quarter", "city_district", "borough", "city", "town", "village", "administrative"]);
@@ -142,15 +142,4 @@ export function decidePlace(query: string, found: SearchResult[], near: { lat: n
   if (results.every((result) => distanceKm(result, first) <= SAME_PLACE_KM)) return pick(exact[0] ?? first);
 
   return { status: "choice", options: results.slice(0, MAX_CHOICES).map(toPlace) };
-}
-
-/** Both steps for one place on its own. */
-export async function resolvePlace(
-  query: string,
-  options: { resolvedPlaces?: Record<string, ResolvedPlace>; savedPlaces?: SavedPlace[]; search: PlaceSearch; near?: { lat: number; lng: number }[] },
-): Promise<PlaceResolution> {
-  const looked = await lookupPlace(query, options);
-  if (looked.status === "known") return { status: "ok", place: looked.place, alternatives: [], guessed: false };
-  if (looked.status === "error") return looked;
-  return decidePlace(query, looked.results, options.near);
 }

@@ -100,12 +100,11 @@ test("searches are capped per list and limited to the last six months", async ()
   assert.equal(activity.monthlyTruncated, true);
   assert.equal(monthly.some((trip) => trip.id === "old"), false);
 
-  const [lastSeven, months] = queries;
-  assert.equal(lastSeven.limit, 51);
+  // The last seven days are part of the last six months, so one read is enough.
+  assert.equal(queries.length, 1);
+  const [months] = queries;
   assert.equal(months.limit, 201);
-  for (const query of [lastSeven, months]) {
-    assert.doesNotMatch(query.select, /routeOptions|selectedRoute|coords/);
-  }
+  assert.doesNotMatch(months.select, /routeOptions|selectedRoute|coords/);
   // The monthly query no longer reads the account's whole history.
   assert.ok(months.filter.createdAt.$gte instanceof Date);
   assert.equal(months.filter.createdAt.$gte.toISOString(), "2026-04-30T00:00:00.000Z");

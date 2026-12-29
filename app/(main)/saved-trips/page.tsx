@@ -2,9 +2,13 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import RemindersProvider from "@/components/reminders/RemindersProvider";
 import PageContainer from "@/components/ui/page-container";
-import SavedTripsManager from "@/components/saved-trips/SavedTripsManager";
+import type { RemindersResponse } from "@/components/reminders/RemindersProvider";
+import SavedTripsManager, { type SavedTripsResponse } from "@/components/saved-trips/SavedTripsManager";
 import { resolveCountry } from "@/lib/country-config";
+import { loadForPage } from "@/lib/page-data";
+import { listReminders } from "@/lib/reminders";
 import { getRequestProfile, getRequestSession } from "@/lib/request-context";
+import { listSavedTrips, MAX_SAVED_TRIPS } from "@/lib/saved-trips";
 import { filterPlacesInServiceArea } from "@/lib/trip-input";
 
 export const metadata: Metadata = { title: "Saved trips" };
@@ -17,8 +21,8 @@ type SavedPlaceDoc = {
 /**
  * Saved trips: the trips a user repeats, each one a tap away from the planner.
  *
- * Saved places are read here rather than fetched by the client, matching how
- * the dashboard hands MapDashboardSection its props.
+ * The trips, their reminders and the saved places are read here, so the list
+ * arrives with the page.
  */
 export default async function SavedTripsPage() {
   const session = await getRequestSession();
@@ -43,10 +47,18 @@ export default async function SavedTripsPage() {
     country,
   );
 
+  const [initialTrips, initialReminders] = await Promise.all([
+    loadForPage<SavedTripsResponse>("saved-trips", async () => ({
+      trips: await listSavedTrips(session.user.id, country),
+      maxTrips: MAX_SAVED_TRIPS,
+    })),
+    loadForPage<RemindersResponse>("reminders", async () => ({ reminders: await listReminders(session.user.id) })),
+  ]);
+
   return (
     <PageContainer>
-      <RemindersProvider>
-        <SavedTripsManager savedPlaces={savedPlaces} />
+      <RemindersProvider initial={initialReminders}>
+        <SavedTripsManager savedPlaces={savedPlaces} initialTrips={initialTrips} />
       </RemindersProvider>
     </PageContainer>
   );

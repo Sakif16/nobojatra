@@ -5,7 +5,7 @@ import type { ChatSummary } from "@/lib/assistant/types";
 import { cn } from "@/lib/utils";
 
 /** "just now", "5 min ago", "3 h ago", "2 days ago", or a date. */
-export function relativeTime(iso: string, now = Date.now()) {
+function relativeTime(iso: string, now = Date.now()) {
   const minutes = Math.round((now - new Date(iso).getTime()) / 60_000);
   if (minutes < 1) return "just now";
   if (minutes < 60) return `${minutes} min ago`;

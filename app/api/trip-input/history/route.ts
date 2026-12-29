@@ -1,16 +1,14 @@
 import { auth } from "@/lib/auth";
-import connectMongoDB from "@/lib/mongodb";
-import { getTripHistoryPage } from "@/lib/trip-history";
-import { getUserCountry } from "@/lib/user-country";
-import VehicleRate from "@/models/VehicleRate";
+import { withRequestLogging } from "@/lib/error-reporting";
+import { getHistoryPlans } from "@/lib/history-plans";
 import { NextRequest, NextResponse } from "next/server";
 
-// GET /api/trip-input/history?from=&to=&provider=&vehicleType=
+// GET /api/trip-input/history?from=&to=&provider=&vehicleType=&vehicles=0
 // Reverse-chronological trip history, filterable by date range and/or
 // vehicle, plus a summary header (total cost, most-used vehicle, average
 // cost) computed over the filtered set, and the vehicle list to populate the
-// filter dropdown.
-export async function GET(req: NextRequest) {
+// filter dropdown, unless vehicles=0 says the page already has it.
+async function handleGet(req: NextRequest) {
   const session = await auth.api.getSession({ headers: req.headers });
 
   if (!session) {
@@ -26,51 +24,11 @@ export async function GET(req: NextRequest) {
   const provider = searchParams.get("provider")?.trim() || undefined;
   const vehicleType = searchParams.get("vehicleType")?.trim() || undefined;
 
-  const page = await getTripHistoryPage(session.user.id, { from, to, provider, vehicleType });
-
-  await connectMongoDB();
-  // Deliberately NOT scoped to the user's current country. History is
-  // append-only and can span countries — someone who planned trips in Dhaka and
-  // then switched to the US still needs the Pathao and CNG options here to
-  // filter their older trips. Since the same provider/vehicleType can exist in
-  // several markets (UberX is seeded for both US and UK), the list is deduped
-  // on the fields the filter actually queries by.
-  const vehicles = await VehicleRate.find({ isActive: true })
-    .select("country provider vehicleType displayName")
-    .sort({ displayName: 1 })
-    .lean();
-
-  // When the same provider/vehicleType exists in several markets, prefer the
-  // user's own country's name for it. The filter queries on provider and
-  // vehicleType alone, so any label would return the right trips — but showing
-  // a BD user "Uber Black" for the rides their history calls "Uber Premier"
-  // makes the dropdown look like it belongs to someone else's account.
-  const country = await getUserCountry(session.user.id);
-
-  const byKey = new Map<string, (typeof vehicles)[number]>();
-  for (const v of vehicles) {
-    const key = `${v.provider}:${v.vehicleType}`;
-    const existing = byKey.get(key);
-
-    if (!existing || (v.country === country && existing.country !== country)) {
-      byKey.set(key, v);
-    }
-  }
-
-  const uniqueVehicles = [...byKey.values()]
-    .map((v) => ({
-      provider: v.provider,
-      vehicleType: v.vehicleType,
-      displayName: v.displayName,
-    }))
-    .sort((a, b) => a.displayName.localeCompare(b.displayName));
-
-  return NextResponse.json({
-    success: true,
-    trips: page.trips,
-    truncated: page.truncated,
-    limit: page.limit,
-    summary: page.summary,
-    vehicles: uniqueVehicles,
+  const plans = await getHistoryPlans(session.user.id, { from, to, provider, vehicleType }, {
+    withVehicles: searchParams.get("vehicles") !== "0",
   });
+
+  return NextResponse.json({ success: true, ...plans });
 }
+
+export const GET = withRequestLogging("trip-history", "mongodb", handleGet);

@@ -85,7 +85,7 @@ function toSuggestion(feature: PeliasFeature, country: CountryCode) {
 }
 
 /** Areas whose name starts with what was typed come first, then everything else. */
-export function mergeSuggestions(
+function mergeSuggestions(
   query: string,
   areas: PeliasFeature[],
   places: PeliasFeature[],
@@ -103,7 +103,7 @@ export function mergeSuggestions(
     .map(({ id, label, lat, lng }) => ({ id, label, lat, lng }));
 }
 
-async function requestFeatures(apiKey: string, params: Record<string, string>): Promise<PeliasFeature[]> {
+async function requestFeatures(apiKey: string, params: Record<string, string>, signal: AbortSignal): Promise<PeliasFeature[]> {
   const url = new URL(PELIAS_AUTOCOMPLETE_URL);
   for (const [name, value] of Object.entries(params)) url.searchParams.set(name, value);
 
@@ -112,7 +112,7 @@ async function requestFeatures(apiKey: string, params: Record<string, string>): 
   try {
     response = await fetch(url, {
       headers: { Accept: "application/json", Authorization: apiKey },
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]),
     });
   } catch (error) {
     throw new PlaceSuggestionError(
@@ -146,7 +146,11 @@ async function requestFeatures(apiKey: string, params: Record<string, string>): 
   );
 }
 
-export async function fetchPlaceSuggestions(query: string, country: CountryCode): Promise<PlaceSuggestion[]> {
+export async function fetchPlaceSuggestions(
+  query: string,
+  country: CountryCode,
+  signal: AbortSignal,
+): Promise<PlaceSuggestion[]> {
   const apiKey = process.env.ORS_API_KEY;
 
   if (!apiKey) {
@@ -163,6 +167,8 @@ export async function fetchPlaceSuggestions(query: string, country: CountryCode)
       ceiling.retryAfter,
     );
   }
+
+  signal.throwIfAborted();
 
   try {
     await spendProviderBudget("heigit_geocoding", CALLS_PER_SEARCH);
@@ -182,8 +188,8 @@ export async function fetchPlaceSuggestions(query: string, country: CountryCode)
       : {}),
   };
   const [areas, places] = await Promise.all([
-    requestFeatures(apiKey, { ...params, layers: "coarse", size: String(MAX_AREAS) }),
-    requestFeatures(apiKey, { ...params, size: String(MAX_AUTOCOMPLETE_RESULTS) }),
+    requestFeatures(apiKey, { ...params, layers: "coarse", size: String(MAX_AREAS) }, signal),
+    requestFeatures(apiKey, { ...params, size: String(MAX_AUTOCOMPLETE_RESULTS) }, signal),
   ]);
 
   return mergeSuggestions(query, areas, places, country);

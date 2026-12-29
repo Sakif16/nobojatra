@@ -1,4 +1,5 @@
 import { auth } from "@/lib/auth";
+import { withRequestLogging } from "@/lib/error-reporting";
 import { countVisibleAlerts, markAllAlertsRead } from "@/lib/alerts";
 import { NextRequest, NextResponse } from "next/server";
 
@@ -7,7 +8,7 @@ import { NextRequest, NextResponse } from "next/server";
 // Dismisses everything currently surfaced. Snoozed alerts are deliberately
 // left alone — the user asked to be reminded later, and a bulk dismiss should
 // not quietly cancel that.
-export async function POST(req: NextRequest) {
+async function handlePost(req: NextRequest) {
   const session = await auth.api.getSession({ headers: req.headers });
 
   if (!session) {
@@ -25,3 +26,5 @@ export async function POST(req: NextRequest) {
     unreadCount: await countVisibleAlerts(session.user.id),
   });
 }
+
+export const POST = withRequestLogging("notifications-read-all", "mongodb", handlePost);

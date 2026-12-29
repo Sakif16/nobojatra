@@ -21,7 +21,7 @@ import { Types } from "mongoose";
 /** Snooze duration offered by the notification center. */
 export const SNOOZE_DURATION_MS = 60 * 60 * 1000;
 
-export const DEFAULT_ALERT_PAGE_SIZE = 20;
+const DEFAULT_ALERT_PAGE_SIZE = 20;
 export const MAX_ALERT_PAGE_SIZE = 50;
 
 export type AlertSeverity = "info" | "warning" | "critical";
@@ -112,7 +112,7 @@ export async function countVisibleAlerts(userId: string, now: Date = new Date())
   return Alert.countDocuments({ userId, ...visibleAlertFilter(now) });
 }
 
-export type ListAlertsOptions = {
+type ListAlertsOptions = {
   limit?: number;
   /** Cursor: return alerts created strictly before this instant. */
   before?: string | null;
@@ -157,10 +157,13 @@ export async function listAlerts(
   // One extra row tells us whether another page exists without a second count.
   // The id breaks ties: several notifications can share a timestamp, and
   // without a second sort key their order is not fixed between two queries.
-  const records = (await Alert.find(filter)
-    .sort({ createdAt: -1, _id: -1 })
-    .limit(pageSize + 1)
-    .lean()) as StoredAlert[];
+  const [records, unreadCount] = await Promise.all([
+    Alert.find(filter)
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(pageSize + 1)
+      .lean() as Promise<StoredAlert[]>,
+    Alert.countDocuments({ userId, ...visibleAlertFilter(now) }),
+  ]);
 
   const hasMore = records.length > pageSize;
   const page = hasMore ? records.slice(0, pageSize) : records;
@@ -170,7 +173,7 @@ export async function listAlerts(
     alerts: page.map((record) => serializeAlert(record, now)),
     hasMore,
     nextCursor: hasMore && last ? formatCursor(last) : null,
-    unreadCount: await Alert.countDocuments({ userId, ...visibleAlertFilter(now) }),
+    unreadCount,
   };
 }
 
@@ -322,7 +325,7 @@ export async function getAlert(userId: string, alertId: string): Promise<AlertVi
   return alert ? serializeAlert(alert) : null;
 }
 
-export type CreateTripConfirmedAlertInput = {
+type CreateTripConfirmedAlertInput = {
   userId: string;
   tripHistoryId: string;
   originLabel: string;

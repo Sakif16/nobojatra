@@ -18,7 +18,11 @@ export function assistantStore() {
       this.items.sort((a, b) => direction * (a[key] > b[key] ? 1 : a[key] < b[key] ? -1 : 0));
       return this;
     },
-    select() { return this; },
+    select(fields) {
+      const last = fields?.messages?.$slice;
+      if (last) this.items = this.items.map((doc) => ({ ...doc, messages: doc.messages.slice(last) }));
+      return this;
+    },
     limit(n) { this.items = this.items.slice(0, n); return this; },
     async lean() { return structuredClone(single ? this.items[0] ?? null : this.items); },
   });

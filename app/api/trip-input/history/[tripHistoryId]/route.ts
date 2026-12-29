@@ -1,4 +1,5 @@
 import { auth } from "@/lib/auth";
+import { withRequestLogging } from "@/lib/error-reporting";
 import { getTripSummary, updateSelectedTripRoute } from "@/lib/trip-history";
 import { NextRequest, NextResponse } from "next/server";
 import { readJsonObject } from "@/lib/request-body";
@@ -6,7 +7,7 @@ import { readJsonObject } from "@/lib/request-body";
 // GET /api/trip-input/history/:tripHistoryId — Trip Summary page data: the
 // confirmed vehicle, cost range, total time, estimated departure/arrival,
 // and the weather/traffic snapshot taken at selection time.
-export async function GET(
+async function handleGet(
   req: NextRequest,
   { params }: { params: Promise<{ tripHistoryId: string }> }
 ) {
@@ -32,7 +33,7 @@ export async function GET(
   return NextResponse.json({ success: true, trip: summary });
 }
 
-export async function PATCH(
+async function handlePatch(
   req: NextRequest,
   { params }: { params: Promise<{ tripHistoryId: string }> }
 ) {
@@ -86,3 +87,6 @@ export async function PATCH(
     data: updated,
   });
 }
+
+export const GET = withRequestLogging("trip-summary", "mongodb", handleGet);
+export const PATCH = withRequestLogging("trip-summary", "mongodb", handlePatch);

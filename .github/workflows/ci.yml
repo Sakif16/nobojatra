@@ -12,8 +12,25 @@ permissions:
   contents: read
 
 jobs:
-  check:
+  # Side by side, so a pull request waits for the slowest check, not all of them.
+  run:
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
+    strategy:
+      # Every problem is reported, not only the first.
+      fail-fast: false
+      matrix:
+        include:
+          - name: Type-check
+            command: pnpm exec tsc --noEmit
+          - name: Lint
+            command: pnpm lint
+          # Plain node:test, no network and no database: every provider and
+          # model is replaced inside the tests.
+          - name: Test
+            command: pnpm test
+          - name: Build
+            command: pnpm build
     env:
       # Placeholders only: the build needs these to be set, but nothing here
       # connects to a real service. Never put real keys in this file.
@@ -35,16 +52,14 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
-      - name: Type-check
-        run: pnpm exec tsc --noEmit
+      - name: ${{ matrix.name }}
+        run: ${{ matrix.command }}
 
-      - name: Lint
-        run: pnpm lint
-
-      # Plain node:test, no network and no database: every provider and model
-      # is replaced inside the tests.
-      - name: Test
-        run: pnpm test
-
-      - name: Build
-        run: pnpm build
+  # One result under the name this workflow has always reported, for a branch
+  # rule that waits for it.
+  check:
+    needs: run
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.run.result }}" = success

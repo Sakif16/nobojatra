@@ -22,7 +22,7 @@ export type BestForTag = "Speed" | "Budget" | "Comfort";
 export type RiskBasis = "weather_and_traffic" | "weather" | "traffic" | "none";
 
 /** Why a measure was left out of the score. */
-export type ExcludedReason =
+type ExcludedReason =
   /** Every ride has the same value. */
   | "same"
   /** Times need a live traffic reading; without one they are all one estimate. */
@@ -34,13 +34,13 @@ export type ExcludedReason =
  * Scores this close are a close call, not a win. Fares are estimates with a
  * band either side, so a smaller lead is well inside what they can tell apart.
  */
-export const CLOSE_CALL_MARGIN = 0.03;
+const CLOSE_CALL_MARGIN = 0.03;
 
 /** A lead smaller than this share is too small to call the lowest or shortest. */
 export const CLEAR_GAP = 0.03;
 
 /** The most that weather and traffic risk can take off a score. */
-export const MAX_RISK_PENALTY = 0.1;
+const MAX_RISK_PENALTY = 0.1;
 const PENALTY_PER_RISK_POINT = 0.03;
 
 export const MAX_COMFORT = 5;
@@ -101,7 +101,7 @@ export type Ranking<T extends RankableRide> = {
   summary: RankingSummary;
 };
 
-export function normalizePriority(priority: unknown): TravelPriority {
+function normalizePriority(priority: unknown): TravelPriority {
   return PRIORITIES.includes(priority as TravelPriority) ? (priority as TravelPriority) : "time";
 }
 

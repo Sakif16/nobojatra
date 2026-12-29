@@ -213,11 +213,11 @@ export async function createReminder(
   await TripReminder.init();
 
   const { kind, targetId, leadMinutes, weatherNote = false } = input;
-  const target = await findTarget(userId, kind, targetId);
+  const [target, active] = await Promise.all([findTarget(userId, kind, targetId), countActive(userId, now)]);
   if (!target) throw new ReminderError(404, "Trip was not found.");
 
   const timing = getTiming(target, input.weekly, leadMinutes, now);
-  if ((await countActive(userId, now)) >= MAX_ACTIVE_REMINDERS) throw limitReached();
+  if (active >= MAX_ACTIVE_REMINDERS) throw limitReached();
 
   let record: StoredReminder;
 

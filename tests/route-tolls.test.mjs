@@ -365,7 +365,7 @@ test("avoiding tolls is allowed in the UK and US, and ignored in Bangladesh", ()
   }
 
   // Wherever validation errors are shown, this one is too.
-  for (const file of ["app/api/saved-trips/route.ts", "app/api/saved-trips/[savedTripId]/route.ts", "components/map/MapDashboardSection.tsx"]) {
+  for (const file of ["app/api/saved-trips/route.ts", "app/api/saved-trips/[savedTripId]/route.ts"]) {
     assert.match(read(file), /errors\.avoidTolls \?\?/, file);
   }
 });
@@ -556,5 +556,5 @@ test("routes are compared without asking for more traffic", () => {
   // The warning goes above the routes, and fares mention tolls too.
   assert.ok(results.indexOf("{detourWarning}") < results.indexOf("sortedRoutes.map"));
   assert.match(read("components/FareResults.tsx"), /hasTolls\(trip\) && [\s\S]{0,260}This route includes tolls\. Fare estimates may not include them/);
-  assert.match(read("app/api/fares/route.ts"), /typeof selectedRoute\.tollShare === "number"/);
+  assert.match(read("lib/fares.ts"), /typeof selectedRoute\.tollShare === "number"/);
 });

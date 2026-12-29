@@ -37,10 +37,14 @@ test("another account cannot read a trip summary or save a vehicle on the owned 
   const queries = [];
   const history = load("lib/trip-history.ts", {
     mongoose: mongo, "@/lib/mongodb": async () => {},
-    "@/models/TripHistory": { findOne: (query) => { queries.push(query); return Object.assign(Promise.resolve(null), { lean: async () => null }); } },
+    "@/models/TripHistory": {
+      findOne: (query) => { queries.push(query); return { select: () => ({ lean: async () => null }) }; },
+      updateOne: async (query) => { queries.push(query); return { matchedCount: query.userId === "owner" ? 1 : 0 }; },
+    },
     "@/models/Map_route": {},
   });
   assert.equal(await history.getTripSummary("other", id), null);
-  assert.equal(await history.saveVehicleSelection({ userId: "other", tripHistoryId: id, routeId: "route", vehicle: {}, snapshot: {} }), null);
+  assert.equal(await history.saveVehicleSelection({ userId: "other", tripHistoryId: id, route: {}, vehicle: {}, snapshot: {} }), null);
+  assert.equal(queries.length, 2);
   assert.ok(queries.every((query) => query._id === id && query.userId === "other"));
 });

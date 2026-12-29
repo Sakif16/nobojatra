@@ -3,7 +3,7 @@ import { isConfigured } from "@/lib/env";
 import { reportFailure, withRequestLogging } from "@/lib/error-reporting";
 import { budgetReachedMessage, ProviderBudgetError, spendProviderBudget } from "@/lib/provider-budget";
 import { createRateLimiter } from "@/lib/rate-limit";
-import { hasRecordedSound, isVoiceWav, VOICE_MAX_BYTES, VOICE_MAX_SECONDS, type VoiceLanguage } from "@/lib/assistant/voice-audio";
+import { decodeVoiceToWav, VOICE_CONTENT_TYPE, VOICE_MAX_BYTES, VOICE_MAX_SECONDS, type VoiceLanguage } from "@/lib/assistant/voice-audio";
 
 const GROQ_TRANSCRIPTIONS = "https://api.groq.com/openai/v1/audio/transcriptions";
 const rateLimit = createRateLimiter({ windowMs: 60_000, max: 6 });
@@ -26,25 +26,16 @@ function failure(message: string, status: number, retryAfter?: string | null) {
   return Response.json({ success: false, message }, { status, headers });
 }
 
+/** The upload, or null as soon as it is longer than a recording can be. */
 async function readAudio(body: ReadableStream<Uint8Array>) {
-  const data = new ArrayBuffer(VOICE_MAX_BYTES);
-  const audio = new Uint8Array(data);
-  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
   let size = 0;
-  try {
-    while (true) {
-      const chunk = await reader.read();
-      if (chunk.done) return data.slice(0, size);
-      if (size + chunk.value.length > audio.length) {
-        await reader.cancel().catch(() => {});
-        return null;
-      }
-      audio.set(chunk.value, size);
-      size += chunk.value.length;
-    }
-  } finally {
-    reader.releaseLock();
+  for await (const chunk of body as unknown as AsyncIterable<Uint8Array>) {
+    size += chunk.length;
+    if (size > VOICE_MAX_BYTES) return null;
+    chunks.push(chunk);
   }
+  return Buffer.concat(chunks, size);
 }
 
 function supportedLanguage(value: unknown): SupportedLanguage | null {
@@ -117,22 +108,24 @@ async function handlePost(request: Request) {
 
   const language = request.headers.get("x-voice-language") ?? "auto";
   if (language !== "auto" && language !== "bn" && language !== "en") return failure("Choose Auto, Bangla or English.", 400);
-  if (!request.body || request.headers.get("content-type") !== "audio/wav") return failure("Send a WAV recording.", 415);
+  if (!request.body || request.headers.get("content-type") !== VOICE_CONTENT_TYPE) {
+    return failure("Reload the page, then record your message again.", 415);
+  }
 
   const tooLong = `Keep the recording to ${VOICE_MAX_SECONDS} seconds or less.`;
   if (Number(request.headers.get("content-length")) > VOICE_MAX_BYTES) return failure(tooLong, 413);
   const audio = await readAudio(request.body).catch(() => undefined);
   if (audio === null) return failure(tooLong, 413);
-  const samples = audio && new Uint8Array(audio);
-  if (!samples || !isVoiceWav(samples)) return failure("The recording could not be read. Please record it again.", 400);
-  if (!hasRecordedSound(samples)) return failure(UNCLEAR_RECORDING, 422);
+  if (!audio?.length) return failure("The recording could not be read. Please record it again.", 400);
+  const wav = decodeVoiceToWav(audio);
+  if (!wav) return failure(UNCLEAR_RECORDING, 422);
 
   const limit = rateLimit(session.user.id);
   if (!limit.allowed) return failure("You're recording messages quickly. Please wait a moment.", 429, String(limit.retryAfter));
   if (request.signal.aborted) return failure("Recording cancelled.", 499);
 
-  const recording = new Blob([samples], { type: "audio/wav" });
-  const differentLanguage = "Voice input supports English and Bangla. Try recording again or choose the language you spoke.";
+  const recording = new Blob([wav], { type: "audio/wav" });
+  const differentLanguage = "Voice input supports English and Bangla. Record it again and choose the language you’re speaking.";
   const timeout = AbortSignal.timeout(20_000);
   const signal = AbortSignal.any([request.signal, timeout]);
   try {
@@ -145,20 +138,13 @@ async function handlePost(request: Request) {
     }
     if (language !== "auto") return failure(differentLanguage, 422);
 
-    // Groq accepts one language hint. If its unrestricted guess falls outside
-    // the supported pair, compare a separate, constrained decode for each.
-    await spendProviderBudget("groq", 2, { required: true });
-    const candidates = await Promise.all((["bn", "en"] as const).map(async (hint) => {
-      const result = await transcribe(recording, key, hint, signal);
-      return result.language === hint && result.confidence !== null && matchesScript(result.text, hint)
-        ? { text: result.text, confidence: result.confidence }
-        : null;
-    }));
-    const [best, next] = candidates.filter((result) => result !== null).sort((a, b) => b.confidence - a.confidence);
-    if (!best || best.confidence - Math.max(initial.confidence, next?.confidence ?? -Infinity) < MIN_LANGUAGE_SCORE_GAP) {
-      return failure("I couldn’t catch that clearly. Could you record it again in English or Bangla?", 422);
-    }
-    return Response.json({ success: true, text: best.text });
+    // Bangla is sometimes heard as a related language. Ask once more for
+    // Bangla, and use it only if the service is clearly surer of it.
+    await spendProviderBudget("groq", 1, { required: true });
+    const bangla = await transcribe(recording, key, "bn", signal);
+    if (bangla.confidence === null || !matchesScript(bangla.text, "bn")
+      || bangla.confidence - initial.confidence < MIN_LANGUAGE_SCORE_GAP) return failure(differentLanguage, 422);
+    return Response.json({ success: true, text: bangla.text });
   } catch (error) {
     if (request.signal.aborted) return failure("Recording cancelled.", 499);
     if (error instanceof ProviderBudgetError) return failure(budgetReachedMessage("voice input"), 429);

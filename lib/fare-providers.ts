@@ -15,14 +15,22 @@ import "server-only";
 import { isConfigured } from "@/lib/env";
 
 import { ProviderBudgetError, spendProviderBudget } from "@/lib/provider-budget";
+import { createLoadingCache } from "@/lib/ttl-cache";
+import { wakeService } from "@/lib/wake-service";
 
 const PATHAO_TIMEOUT_MS = 6_000;
+/**
+ * How long a quote is reused. Saving a plan prices it again, and this makes
+ * that the price the fares page just showed, without asking Pathao twice.
+ */
+const PATHAO_QUOTE_TTL_MS = 5 * 60 * 1000;
+const pathaoQuotes = createLoadingCache<number>({ ttlMs: PATHAO_QUOTE_TTL_MS, maxEntries: 500 });
 /** Upper bound on simultaneous outbound provider requests per fare request. */
 const PROVIDER_CONCURRENCY = 4;
 /** ±10% spread applied around every mid-point fare. */
 const FARE_BAND = 0.1;
 
-export type FareBand = {
+type FareBand = {
   low: number;
   mid: number;
   high: number;
@@ -35,7 +43,7 @@ export type FareBand = {
 export type FareSource = "pathao_api" | "rate_card";
 
 /** The subset of a VehicleRate document fare maths needs. */
-export type FareRateCard = {
+type FareRateCard = {
   provider: string;
   vehicleType: string;
   baseFare: number;
@@ -44,23 +52,24 @@ export type FareRateCard = {
   minimumFare: number;
 };
 
-export type FareTripMetrics = {
+type FareTripMetrics = {
   distanceKm: number;
   durationMin: number;
-  adjustmentContext?: FareAdjustmentContext | null;
+  /** May still be loading: live quotes don't depend on it, so they start first. */
+  adjustmentContext?: FareAdjustmentContext | null | Promise<FareAdjustmentContext | null>;
 };
 
-export type WeatherFareContext = {
+type WeatherFareContext = {
   severityScore?: number | null;
   severityBand?: "low" | "moderate" | "severe" | null;
 };
 
-export type TrafficFareContext = {
+type TrafficFareContext = {
   congestionLevel?: "low" | "moderate" | "high" | "severe" | null;
   isPeakHour?: boolean | null;
 };
 
-export type FareAdjustmentContext = {
+type FareAdjustmentContext = {
   weather?: WeatherFareContext | null;
   traffic?: TrafficFareContext | null;
 };
@@ -73,7 +82,7 @@ export type FareAdjustment = {
   notes: string[];
 };
 
-export type FareEstimate = {
+type FareEstimate = {
   fare: FareBand;
   fareSource: FareSource;
   /** Why the live provider was not used. `null` whenever fareSource is live. */
@@ -92,14 +101,14 @@ type PathaoEstimateResponse = {
   currency?: unknown;
 };
 
-export class FareProviderError extends Error {
+class FareProviderError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "FareProviderError";
   }
 }
 
-export function applyFareBand(mid: number): FareBand {
+function applyFareBand(mid: number): FareBand {
   return {
     low: Math.round(mid * (1 - FARE_BAND)),
     mid: Math.round(mid),
@@ -142,6 +151,7 @@ function isFinitePositiveNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value > 0;
 }
 
+/** The local formula: base + distance + time, floored at the minimum fare. */
 function calculateRateCardMid(
   rate: FareRateCard,
   { distanceKm, durationMin }: FareTripMetrics,
@@ -150,14 +160,6 @@ function calculateRateCardMid(
     rate.baseFare + distanceKm * rate.perKmRate + durationMin * rate.perMinRate;
 
   return Math.max(mid, rate.minimumFare);
-}
-
-/** The local formula: base + distance + time, floored at the minimum fare. */
-export function calculateRateCardFare(
-  rate: FareRateCard,
-  { distanceKm, durationMin }: FareTripMetrics,
-): FareBand {
-  return applyFareBand(calculateRateCardMid(rate, { distanceKm, durationMin }));
 }
 
 function percentLabel(multiplier: number) {
@@ -255,10 +257,17 @@ function getPathaoBaseUrl() {
   return isConfigured(value) ? value?.trim().replace(/\/$/, "") : undefined;
 }
 
+/** Starts the Pathao service if it is asleep, so it is ready when fares are asked for. */
+export function wakePathao() {
+  const baseUrl = getPathaoBaseUrl();
+  if (baseUrl) wakeService(baseUrl);
+}
+
 /**
- * One live Pathao quote. Throws FareProviderError on every failure mode —
- * missing config, network error, timeout, non-2xx, malformed JSON, or a body
- * without a usable fare — so callers have a single thing to catch.
+ * One live Pathao quote, or the one given for the same trip in the last few
+ * minutes. Throws FareProviderError on every failure mode — missing config,
+ * network error, timeout, non-2xx, malformed JSON, or a body without a usable
+ * fare — so callers have a single thing to catch. Failures are not kept.
  */
 export async function fetchPathaoFare(
   vehicle: PathaoVehicle,
@@ -280,6 +289,11 @@ export async function fetchPathaoFare(
   url.searchParams.set("distance_km", distanceKm.toFixed(3));
   url.searchParams.set("duration_min", durationMin.toFixed(3));
 
+  // Everything the quote depends on is in the address.
+  return pathaoQuotes.load(url.href, () => requestPathaoFare(url));
+}
+
+async function requestPathaoFare(url: URL): Promise<number> {
   // A spent budget is handled like any other provider failure: the caller
   // falls back to the rate card and says so.
   try {
@@ -353,42 +367,45 @@ async function mapWithConcurrency<TItem, TResult>(
   return results;
 }
 
-async function estimateOneFare(
-  rate: FareRateCard,
-  trip: FareTripMetrics,
-): Promise<FareEstimate> {
-  const adjustment = getFareAdjustment(rate, trip.adjustmentContext);
-  const rateCardMid = calculateRateCardMid(rate, trip);
-  const rateCardFare = applyFareAdjustment(rateCardMid, adjustment);
+type LiveQuote = { mid: number } | { error: unknown };
 
-  if (rate.provider !== "pathao") {
-    return {
-      fare: rateCardFare,
-      fareSource: "rate_card",
-      fareSourceNote: null,
-      fareAdjustment: adjustment,
-    };
-  }
+/** Pathao's own price for this rate. Null for services with no live price. */
+async function getLiveQuote(rate: FareRateCard, trip: FareTripMetrics): Promise<LiveQuote | null> {
+  if (rate.provider !== "pathao") return null;
 
   try {
-    const mid = await fetchPathaoFare(toPathaoVehicle(rate.vehicleType), trip);
+    return { mid: await fetchPathaoFare(toPathaoVehicle(rate.vehicleType), trip) };
+  } catch (error) {
+    reportFailure("fare", "pathao", error);
+    return { error };
+  }
+}
 
+function estimateOneFare(
+  rate: FareRateCard,
+  trip: FareTripMetrics,
+  adjustmentContext: FareAdjustmentContext | null | undefined,
+  quote: LiveQuote | null,
+): FareEstimate {
+  const adjustment = getFareAdjustment(rate, adjustmentContext);
+
+  if (quote && "mid" in quote) {
     return {
-      fare: applyFareAdjustment(mid, adjustment),
+      fare: applyFareAdjustment(quote.mid, adjustment),
       fareSource: "pathao_api",
       fareSourceNote: null,
       fareAdjustment: adjustment,
     };
-  } catch (error) {
-    reportFailure("fare", "pathao", error);
-
-    return {
-      fare: rateCardFare,
-      fareSource: "rate_card",
-      fareSourceNote: "Pathao estimates were unavailable; showing a rate-card estimate.",
-      fareAdjustment: adjustment,
-    };
   }
+
+  return {
+    fare: applyFareAdjustment(calculateRateCardMid(rate, trip), adjustment),
+    fareSource: "rate_card",
+    fareSourceNote: quote
+      ? "Pathao estimates were unavailable; showing a rate-card estimate."
+      : null,
+    fareAdjustment: adjustment,
+  };
 }
 
 /**
@@ -396,11 +413,14 @@ async function estimateOneFare(
  * provider is isolated from the others, and the live lookups run concurrently
  * under a fixed bound instead of one-at-a-time.
  */
-export function estimateFaresForRates(
+export async function estimateFaresForRates(
   rates: FareRateCard[],
   trip: FareTripMetrics,
 ): Promise<FareEstimate[]> {
-  return mapWithConcurrency(rates, PROVIDER_CONCURRENCY, (rate) =>
-    estimateOneFare(rate, trip),
-  );
+  const [quotes, adjustmentContext] = await Promise.all([
+    mapWithConcurrency(rates, PROVIDER_CONCURRENCY, (rate) => getLiveQuote(rate, trip)),
+    trip.adjustmentContext,
+  ]);
+
+  return rates.map((rate, index) => estimateOneFare(rate, trip, adjustmentContext, quotes[index]));
 }

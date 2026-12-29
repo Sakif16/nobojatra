@@ -34,7 +34,7 @@ async function suggest(query, country, respond, { key = "secret-key", store } = 
         }
       : {};
     const suggestions = load("lib/place-suggestions.ts", mocks);
-    const outcome = await suggestions.fetchPlaceSuggestions(query, country).then(
+    const outcome = await suggestions.fetchPlaceSuggestions(query, country, new AbortController().signal).then(
       (places) => ({ places }),
       (error) => ({ error, known: error instanceof suggestions.PlaceSuggestionError }),
     );
@@ -177,7 +177,7 @@ test("the server stays under the provider's 100 calls a minute", async () => {
 
   try {
     const { fetchPlaceSuggestions } = load("lib/place-suggestions.ts");
-    const outcomes = await Promise.allSettled(Array.from({ length: 60 }, (_, index) => fetchPlaceSuggestions(`place ${index}`, "BD")));
+    const outcomes = await Promise.allSettled(Array.from({ length: 60 }, (_, index) => fetchPlaceSuggestions(`place ${index}`, "BD", new AbortController().signal)));
 
     assert.ok(calls <= 100);
     const refused = outcomes.filter(({ status }) => status === "rejected");
@@ -194,13 +194,14 @@ test("the server stays under the provider's 100 calls a minute", async () => {
 test("Nominatim never answers search-as-you-type", () => {
   const endpoint = read("app/api/trip-input/autocomplete/route.ts");
   assert.doesNotMatch(endpoint, /@\/lib\/nominatim/);
-  assert.match(endpoint, /fetchPlaceSuggestions\(query, country\)/);
+  assert.match(endpoint, /fetchPlaceSuggestions\(query, country, signal\)/);
   assert.doesNotMatch(read("lib/place-suggestions.ts"), /@\/lib\/nominatim/);
 
   // The search box uses that endpoint, and only the assistant uses the other.
   assert.match(read("lib/geocode.ts"), /\/api\/trip-input\/autocomplete/);
   assert.doesNotMatch(read("lib/geocode.ts"), /place-search/);
-  assert.match(read("app/api/assistant/route.ts"), /\/api\/trip-input\/place-search/);
+  assert.match(read("app/api/assistant/route.ts"), /@\/lib\/place-search/);
+  assert.equal(fs.existsSync(path.join(root, "app/api/trip-input/place-search/route.ts")), false);
 });
 
 test("Nominatim requests take turns, about a second apart, and a long queue is refused", async (t) => {

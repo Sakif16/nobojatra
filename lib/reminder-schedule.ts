@@ -19,7 +19,7 @@ export const MAX_ACTIVE_REMINDERS = 20;
 /** Sent in the browser when reminders may have changed. */
 export const REMINDERS_REFRESH_EVENT = "reminders:refresh";
 
-export const REMINDER_KINDS = ["scheduled", "saved"] as const;
+const REMINDER_KINDS = ["scheduled", "saved"] as const;
 export type ReminderKind = (typeof REMINDER_KINDS)[number];
 
 export type WeeklyChoice = {

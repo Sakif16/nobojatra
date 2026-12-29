@@ -38,7 +38,7 @@ export interface ScorableOption {
   fareSourceNote: string | null;
   fareAdjustment: FareAdjustment | null;
 }
-export interface RankedOption extends ScorableOption, RideRank {
+interface RankedOption extends ScorableOption, RideRank {
   // An estimate, not a reading: the car-route time (with traffic when there is
   // a reading) scaled by a fixed factor for the vehicle class. Nothing measures
   // how long a bike or a CNG actually takes, so the UI labels it as estimated.
@@ -56,7 +56,7 @@ export interface RankedOption extends ScorableOption, RideRank {
   cons: string[];                            // up to 2 short chips
 }
 
-export type RouteRanking = {
+type RouteRanking = {
   /** Every option that can be ranked, best first. */
   ranked: RankedOption[];
   /** Whether they could be compared, and how. */
@@ -93,11 +93,6 @@ interface RankInput {
   congestionLevel: CongestionLevel | null; // live TomTom reading; null when there is none
   weatherBand: "low" | "moderate" | "severe" | null; // null when weather is unavailable
   priority?: TravelPriority | null; // user's profile priority, defaults to time
-}
-
-/** The options in order. See rankRouteOptionsWithSummary for how they were compared. */
-export function rankRouteOptions(input: RankInput): RankedOption[] {
-  return rankRouteOptionsWithSummary(input).ranked;
 }
 
 /**

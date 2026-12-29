@@ -1,11 +1,12 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { REMINDERS_REFRESH_EVENT, type ReminderKind, type ReminderView } from "@/lib/reminder-schedule";
 import { requestJson, type RequestFailure } from "@/lib/request-error";
 import { useLoad } from "@/lib/use-load";
 
-type RemindersResponse = { reminders?: ReminderView[] };
+export type RemindersResponse = { reminders?: ReminderView[] };
 
 const LOAD_FALLBACK = "Could not load your reminders. Please try again.";
 const NO_REMINDERS: ReminderView[] = [];
@@ -28,13 +29,15 @@ export function useReminders() {
   return reminders;
 }
 
-/** Loads a page's reminders once, for every trip on it. */
-export default function RemindersProvider({ children }: { children: ReactNode }) {
+/** A page's reminders, loaded once for every trip on it. `initial` is them, if the page has them. */
+export default function RemindersProvider({ initial, children }: { initial?: RemindersResponse; children: ReactNode }) {
+  const router = useRouter();
   const [version, setVersion] = useState(0);
   const { failure, latest } = useLoad(
     String(version),
     (signal) => requestJson<RemindersResponse>("/api/reminders", { signal, cache: "no-store", fallback: LOAD_FALLBACK }),
     LOAD_FALLBACK,
+    { initial },
   );
   // The list as changed here since it was loaded. It belongs to that load, so
   // loading again starts from what the server has.
@@ -56,6 +59,8 @@ export default function RemindersProvider({ children }: { children: ReactNode })
     getReminder: (kind, targetId) =>
       reminders.find((reminder) => reminder.kind === kind && reminder.targetId === targetId) ?? null,
     setReminder: (kind, targetId, reminder) => {
+      // Pages kept from before this change would show the old reminder.
+      router.refresh();
       if (!latest) return;
       setChanged((previous) => {
         const current = previous?.from === latest ? previous.reminders : (latest.reminders ?? NO_REMINDERS);
@@ -63,7 +68,7 @@ export default function RemindersProvider({ children }: { children: ReactNode })
         return { from: latest, reminders: reminder ? [reminder, ...others] : others };
       });
     },
-  }), [failure, latest, reload, reminders]);
+  }), [failure, latest, reload, reminders, router]);
 
   return <RemindersContext.Provider value={value}>{children}</RemindersContext.Provider>;
 }

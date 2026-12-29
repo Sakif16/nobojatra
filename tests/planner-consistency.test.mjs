@@ -3,11 +3,19 @@ import test from "node:test";
 
 import { load } from "./support/load.mjs";
 
+/** lib/trip-history over one stored trip, which its updates change. */
 function loadHistoryWith(record) {
   return load("lib/trip-history.ts", {
     "@/lib/mongodb": async () => {},
     mongoose: { Types: { ObjectId: { isValid: () => true } } },
-    "@/models/TripHistory": { findOne: async () => record },
+    "@/models/TripHistory": {
+      findOne: () => ({ select: () => ({ lean: async () => record }) }),
+      updateOne: async (_filter, { $set }) => {
+        Object.assign(record, $set);
+        record.saves += 1;
+        return { matchedCount: 1 };
+      },
+    },
   });
 }
 
@@ -25,9 +33,6 @@ function savedPlanOnRouteA() {
     selectionSnapshot: { weather: { severityBand: "low" }, traffic: null },
     selectedAt: new Date("2026-10-01T00:00:00Z"),
     saves: 0,
-    async save() {
-      this.saves += 1;
-    },
   };
 }
 

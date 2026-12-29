@@ -1,6 +1,7 @@
 import type { CountryCode } from "@/lib/country-config";
 import { readJson } from "@/lib/read-json";
 import type { RouteAccessGap } from "@/lib/route-access";
+import type { TripValidationPayload, ValidatedTripInput } from "@/lib/trip-input";
 
 export type LatLng = {
   lat: number;
@@ -52,15 +53,13 @@ export const ROUTE_COLORS = [
   "#65a30d", // lime
 ];
 
-
-export const MARKER_COLOR = "#1c1917";
-
-
 export const INACTIVE_ROUTE_COLOR = "#9ca3af";
 
-export type FetchRoutesResult = {
+type FetchRoutesResult = {
   routes: RouteResult[];
   tripHistoryId: string | null;
+  /** The trip as the server checked and read it, with its departure and zone. */
+  trip: ValidatedTripInput;
 };
 
 export type TrafficPoint = { lat: number; lng: number };
@@ -144,15 +143,7 @@ export function getTrafficSamplePoints(coords: RouteResult["coords"]): TrafficPo
 }
 
 type RoutesApiResponse =
-  | {
-      success: true;
-      data:
-        | RouteResult[]
-        | {
-            routes: RouteResult[];
-            tripHistoryId?: string | null;
-          };
-    }
+  | { success: true; data: FetchRoutesResult }
   | {
       success: false;
       message?: string;
@@ -201,14 +192,6 @@ export async function fetchTripTraffic(
 }
 
 
-export type RoutePoint = {
-  lat: number;
-  lng: number;
-  label: string;
-  dwellMinutes?: number;
-};
-
-
 function getRoutesErrorMessage(payload: RoutesApiResponse) {
   if (payload.success) return "Unable to find routes.";
   if (payload.message) return payload.message;
@@ -227,27 +210,18 @@ function getRoutesErrorMessage(payload: RoutesApiResponse) {
   return "Unable to find routes.";
 }
 
+/** Checks a trip and finds its routes. Throws what is wrong with the trip, if anything is. */
 export async function fetchRoutes(
-  origin: RoutePoint,
-  destination: RoutePoint,
-  stops: RoutePoint[] = [],
-  options: FetchRoutesOptions = {}
+  trip: TripValidationPayload,
+  signal?: AbortSignal
 ): Promise<FetchRoutesResult> {
   const response = await fetch("/api/trip-input/routes", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({
-      origin,
-      destination,
-      stops,
-      passengerCount: options.passengerCount ?? 1,
-      departureMode: options.departureMode ?? "now",
-      scheduledAt: options.scheduledAt ?? undefined,
-      avoidTolls: options.avoidTolls ?? false,
-    }),
-    signal: options.signal,
+    body: JSON.stringify(trip),
+    signal,
   });
 
   const payload = await readJson<RoutesApiResponse>(response);
@@ -256,17 +230,7 @@ export async function fetchRoutes(
     throw new Error(getRoutesErrorMessage(payload));
   }
 
-  if (Array.isArray(payload.data)) {
-    return {
-      routes: payload.data,
-      tripHistoryId: null,
-    };
-  }
-
-  return {
-    routes: payload.data.routes,
-    tripHistoryId: payload.data.tripHistoryId ?? null,
-  };
+  return payload.data;
 }
 
 export async function updateTripHistorySelectedRoute(

@@ -2,19 +2,35 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { load } from "./support/load.mjs";
 
-const { encodeVoiceWav, isVoiceWav, VOICE_MAX_BYTES } = load("lib/assistant/voice-audio.ts");
-const clip = (sample = 0.2) => encodeVoiceWav(new Float32Array(16_000).fill(sample));
+const { decodeVoiceToWav, encodeVoice, VOICE_CONTENT_TYPE, VOICE_MAX_BYTES } = load("lib/assistant/voice-audio.ts");
+const clip = (sample = 0.2) => encodeVoice(new Float32Array(16_000).fill(sample));
 
-test("voice uploads accept the recorder's WAV format and reject forged size and format fields", () => {
-  const audio = clip();
-  assert.equal(isVoiceWav(new Uint8Array(audio)), true);
-  const view = new DataView(audio);
-  view.setUint32(24, 44_100, true);
-  assert.equal(isVoiceWav(new Uint8Array(audio)), false);
-  view.setUint32(24, 16_000, true);
-  view.setUint32(40, audio.byteLength * 2, true);
-  assert.equal(isVoiceWav(new Uint8Array(audio)), false);
-  assert.equal(encodeVoiceWav(new Float32Array(VOICE_MAX_BYTES)).byteLength, VOICE_MAX_BYTES);
+test("a recording is uploaded at a quarter of its size and still sounds the same", () => {
+  // A second of something like speech: a few tones that rise and fall.
+  const spoken = Float32Array.from({ length: 16_000 }, (_, index) => {
+    const time = index / 16_000;
+    return 0.5 * Math.sin(2 * Math.PI * 3 * time) * (Math.sin(2 * Math.PI * 180 * time) + 0.4 * Math.sin(2 * Math.PI * 1_100 * time)) / 1.4;
+  });
+  const uploaded = encodeVoice(spoken);
+  assert.equal(uploaded.length, 8_000);
+
+  const wav = new DataView(decodeVoiceToWav(uploaded));
+  assert.equal(wav.byteLength, 44 + 32_000);
+  assert.deepEqual([wav.getUint32(24, true), wav.getUint16(34, true), wav.getUint32(40, true)], [16_000, 16, 32_000]);
+  let signal = 0;
+  let noise = 0;
+  spoken.forEach((sample, index) => {
+    signal += sample ** 2;
+    noise += (sample - wav.getInt16(44 + index * 2, true) / 32_768) ** 2;
+  });
+  // Decibels between the speech and what the smaller format adds to it.
+  assert.ok(10 * Math.log10(signal / noise) > 25);
+
+  // However long it runs, only thirty seconds are sent; and silence is noticed.
+  assert.equal(encodeVoice(new Float32Array(16_000 * 40)).length, VOICE_MAX_BYTES);
+  assert.equal(decodeVoiceToWav(clip(0)), null);
+  // Any bytes at all are safe to read, and no longer than their size says.
+  assert.equal(decodeVoiceToWav(new Uint8Array(500).fill(0x77)).byteLength, 44 + 2_000);
 });
 
 test("Whisper transcription requires a session, validates audio, and passes the requested language", async () => {
@@ -30,16 +46,14 @@ test("Whisper transcription requires a session, validates audio, and passes the 
   let detectedLanguage = "Bengali";
   let segments = [{ avg_logprob: -0.45, no_speech_prob: 0.03, compression_ratio: 1.4 }];
   let retryUnsupported = false;
-  let englishRetryScore = -0.9;
+  let banglaRetryScore = -0.2;
   process.env.GROQ_API_KEY = "test-groq-key";
   process.env.GROQ_API_KEY_2 = "test-chat-key";
   globalThis.fetch = async (url, options) => {
     upstream.push({ url, options });
     const hint = options.body.get("language");
     const retry = retryUnsupported && hint
-      ? hint === "bn"
-        ? { text: "আমাকে ব্র্যাক বিশ্ববিদ্যালয় নিয়ে যাও", language: "Bengali", segments: [{ avg_logprob: -0.2 }] }
-        : { text: "Take me to university", language: "English", segments: [{ avg_logprob: englishRetryScore }] }
+      ? { text: "আমাকে ব্র্যাক বিশ্ববিদ্যালয় নিয়ে যাও", language: "Bengali", segments: [{ avg_logprob: banglaRetryScore }] }
       : { text: transcript, language: detectedLanguage, segments };
     return Response.json(retry, { status: groqStatus, headers: { "Retry-After": "8" } });
   };
@@ -52,13 +66,17 @@ test("Whisper transcription requires a session, validates audio, and passes the 
       },
     });
     const request = (body = clip(), language = "bn") => new Request("http://localhost/api/assistant/transcribe", {
-      method: "POST", body, headers: { "Content-Type": "audio/wav", ...(language ? { "X-Voice-Language": language } : {}) },
+      method: "POST", body, headers: { "Content-Type": VOICE_CONTENT_TYPE, ...(language ? { "X-Voice-Language": language } : {}) },
     });
 
     assert.equal((await POST(request())).status, 401);
     session = true;
     assert.equal((await POST(request(new ArrayBuffer(VOICE_MAX_BYTES + 2)))).status, 413);
-    assert.equal((await POST(request(new ArrayBuffer(180)))).status, 400);
+    assert.equal((await POST(request(new ArrayBuffer(0)))).status, 400);
+    // A page left open from before the smaller format is told to reload.
+    const old = request();
+    old.headers.set("Content-Type", "audio/wav");
+    assert.equal((await POST(old)).status, 415);
     assert.equal((await POST(request(clip(), "invalid"))).status, 400);
     delete process.env.GROQ_API_KEY;
     assert.equal((await POST(request())).status, 503);
@@ -101,8 +119,8 @@ test("Whisper transcription requires a session, validates audio, and passes the 
     const auto = await POST(request(clip(), "auto"));
     assert.equal(auto.status, 200);
     assert.equal((await auto.json()).text, "আমাকে ব্র্যাক বিশ্ববিদ্যালয় নিয়ে যাও");
-    assert.deepEqual(upstream.slice(before).map(({ options }) => options.body.get("language")), [null, "bn", "en"]);
-    assert.deepEqual(budget.at(-1), ["groq", 2, { required: true }]);
+    assert.deepEqual(upstream.slice(before).map(({ options }) => options.body.get("language")), [null, "bn"]);
+    assert.deepEqual(budget.at(-1), ["groq", 1, { required: true }]);
 
     detectedLanguage = "English";
     retryUnsupported = false;
@@ -124,7 +142,7 @@ test("Whisper transcription requires a session, validates audio, and passes the 
     const unsupported = await POST(request(clip(), "auto"));
     assert.equal(unsupported.status, 422);
     const body = await unsupported.json();
-    assert.match(body.message, /couldn’t catch that clearly.*record it again in English or Bangla/i);
+    assert.match(body.message, /English and Bangla.*choose the language/i);
     assert.equal(body.text, undefined);
 
     const lowQuality = [
@@ -153,12 +171,12 @@ test("Whisper transcription requires a session, validates audio, and passes the 
     detectedLanguage = "Urdu";
     transcript = "مجھے براک یونیورسٹی لے جاؤ";
     segments = [{ avg_logprob: -0.45 }];
-    englishRetryScore = -0.24;
+    banglaRetryScore = -0.4;
     retryUnsupported = true;
     const ambiguous = await POST(request(clip(), "auto"));
     assert.equal(ambiguous.status, 422);
     const ambiguousBody = await ambiguous.json();
-    assert.match(ambiguousBody.message, /couldn’t catch that clearly/i);
+    assert.match(ambiguousBody.message, /choose the language/i);
     assert.equal(ambiguousBody.text, undefined);
   } finally {
     globalThis.fetch = originalFetch;

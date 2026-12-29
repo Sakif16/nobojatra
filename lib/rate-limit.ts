@@ -5,7 +5,7 @@ type RateLimitEntry = {
   resetAt: number;
 };
 
-export type RateLimitResult = {
+type RateLimitResult = {
   allowed: boolean;
   limit: number;
   remaining: number;
@@ -13,7 +13,7 @@ export type RateLimitResult = {
   retryAfter: number;
 };
 
-export type RateLimitOptions = {
+type RateLimitOptions = {
   windowMs: number;
   max: number;
 };

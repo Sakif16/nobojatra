@@ -32,7 +32,9 @@ test("a saved plan keeps the source of its fare", async () => {
       mongoose: validObjectId,
       "@/models/TripHistory": {
         findOne: () => ({
-          lean: async () => ({ _id: "trip", country: "BD", createdAt: "2026-10-01T00:00:00Z", selectedVehicle: vehicle }),
+          select: () => ({
+            lean: async () => ({ _id: "trip", country: "BD", createdAt: "2026-10-01T00:00:00Z", selectedVehicle: vehicle }),
+          }),
         }),
       },
     }).getTripSummary("user", "bbbbbbbbbbbbbbbbbbbbbbbb");
@@ -64,5 +66,5 @@ test("every screen that shows a fare shows where it came from", () => {
     assert.match(read(file), /\{[^}]*fareSourceNote\}/, `${file} does not show the fallback note`);
   }
   // The plan is saved with the source the user was shown.
-  assert.match(read("app/api/trip-input/select/route.ts"), /fareSource: fareEstimate\.fareSource/);
+  assert.match(read("lib/plan-selection.ts"), /fareSource: fareEstimate\.fareSource/);
 });

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
+import { withRequestLogging } from "@/lib/error-reporting";
 import { readJsonObject } from "@/lib/request-body";
 import { MAX_TRAFFIC_SAMPLES } from "@/lib/routing";
 import { getUserCountry } from "@/lib/user-country";
@@ -36,7 +37,7 @@ function isTrafficPoint(value: unknown): value is TrafficPoint {
   );
 }
 
-export async function POST(req: Request) {
+async function handlePost(req: Request) {
   const session = await auth.api.getSession({ headers: req.headers });
   if (!session) {
     return NextResponse.json(
@@ -117,3 +118,5 @@ export async function POST(req: Request) {
     return NextResponse.json({ success: false, message }, { status });
   }
 }
+
+export const POST = withRequestLogging("live-traffic", "tomtom", handlePost);

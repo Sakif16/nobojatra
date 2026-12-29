@@ -17,7 +17,7 @@ import { formatTripMonth } from "@/lib/trip-time";
 import { useLoad } from "@/lib/use-load";
 import { cn } from "@/lib/utils";
 
-type InsightsResponse = {
+export type InsightsResponse = {
   /** The months that can be viewed, newest first. */
   months: string[];
   month: string;
@@ -367,16 +367,24 @@ function MonthDetails({ summary }: { summary: Summary }) {
   );
 }
 
-export default function MonthlySummary({ month, onMonthChange }: {
+export default function MonthlySummary({ month, onMonthChange, loaded, onLoaded }: {
   /** From the address. Null means this month. */
   month: string | null;
   onMonthChange: (month: string | null) => void;
+  /** Months loaded a moment ago, by their query, so coming back to this tab is instant. */
+  loaded: Record<string, InsightsResponse>;
+  onLoaded: (query: string, summary: InsightsResponse) => void;
 }) {
   const query = month ? `?month=${month}` : "";
   const { data, failure, loading, latest, retry, regionRef } = useLoad(
     query,
-    (signal) => requestJson<InsightsResponse>(`/api/trip-input/insights${query}`, { signal, fallback: LOAD_FALLBACK }),
+    async (signal) => {
+      const summary = await requestJson<InsightsResponse>(`/api/trip-input/insights${query}`, { signal, fallback: LOAD_FALLBACK });
+      onLoaded(query, summary);
+      return summary;
+    },
     LOAD_FALLBACK,
+    { initial: loaded[query] },
   );
   const summary = data?.summary ?? null;
   // The choices stay while another month loads.

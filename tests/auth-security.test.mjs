@@ -52,10 +52,10 @@ function loadAuth(extraEnv = {}) {
         createAuthMiddleware: (fn) => fn,
         getSessionFromCtx: async (ctx) => ctx.testSession,
       },
-      mongodb: { MongoClient: class { db() { return {}; } } },
+      mongoose: { connection: {} },
       "better-auth/adapters/mongodb": { mongodbAdapter: () => ({}) },
       "@/lib/account-cleanup": { deleteAccountData: async () => ({}) },
-      "@/lib/mongodb": { MONGODB_DB: "test" },
+      "@/lib/mongodb": async () => {},
     }).auth;
   } finally {
     if (previous === undefined) delete process.env.MONGODB_URI;

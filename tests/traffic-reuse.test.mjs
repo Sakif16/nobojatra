@@ -53,14 +53,14 @@ test("planner and fares reuse the same sampled reading for the map and fare adju
     },
     "@/models/TripHistory": { findOne: (query) => {
       assert.deepEqual(query, { _id: tripHistoryId, userId });
-      return { lean: async () => ({
+      return { select: () => ({ lean: async () => ({
         country: "US", passengerCount: 2, departureMode: "now",
         routeOptions: [{ routeId, coords, distanceKm: 22, durationMin: 40 }],
-      }) };
+      }) }) };
     } },
     "@/models/UserProfile": { findOne: () => ({ select: () => ({ lean: async () => null }) }) },
     "@/models/VehicleRate": { find: () => ({ lean: async () => [{
-      provider: "uber", vehicleType: "x", displayName: "UberX", baseFare: 4, perKmRate: 1, perMinRate: 0.2,
+      country: "US", provider: "uber", vehicleType: "x", displayName: "UberX", baseFare: 4, perKmRate: 1, perMinRate: 0.2,
       minimumFare: 8, maxPassengers: 4, comfortScore: 4,
     }] }) },
   };
@@ -89,6 +89,12 @@ test("planner and fares reuse the same sampled reading for the map and fare adju
   assert.equal(fare.congestion.congestionLevel, reading.totals.congestionLevel);
   assert.ok(fare.results[0].fareAdjustment.trafficMultiplier > 1);
   assert.equal(provider.mock.callCount(), 1);
+  assert.deepEqual(fare.map.route.coords, coords);
+
+  // A page that drew the route a moment ago doesn't need its line again.
+  const known = await (await post(farePost, { tripHistoryId, routeId, withLine: false })).json();
+  assert.equal(known.map.route.id, routeId);
+  assert.equal("coords" in known.map.route, false);
 });
 
 test("traffic joins pending lookups and expires by geometry, country and departure", async (t) => {

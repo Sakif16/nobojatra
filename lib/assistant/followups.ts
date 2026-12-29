@@ -9,7 +9,7 @@ import type { AssistantMessage, Suggestion, TripCard } from "@/lib/assistant/typ
  * finish instead of sending.
  */
 
-export const MAX_SUGGESTIONS = 4;
+const MAX_SUGGESTIONS = 4;
 const MAX_STOPS = 6;
 
 const shortName = (label: string) => label.split(",")[0]?.trim() || label;

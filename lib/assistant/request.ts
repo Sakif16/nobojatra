@@ -53,7 +53,7 @@ export function readTrip(value: unknown): CurrentTrip | null {
   };
 }
 
-export type ReadRequest = {
+type ReadRequest = {
   conversationId: string | null;
   message: string;
   pick: { query: string; place: ResolvedPlace } | null;

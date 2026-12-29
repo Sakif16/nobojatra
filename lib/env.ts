@@ -116,7 +116,7 @@ export function getGroqChatApiKey(env: Env): string | undefined {
   return isConfigured(sharedKey) ? sharedKey : undefined;
 }
 
-export type EnvironmentReport = {
+type EnvironmentReport = {
   /** Required variables that are unset or unusable. Startup stops on any. */
   problems: string[];
   /** Optional variables that are unset, with the feature each switches off. */

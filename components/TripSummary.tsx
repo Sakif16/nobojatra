@@ -106,6 +106,8 @@ interface TripSummaryDetail {
   createdAt: string
 }
 
+export type TripSummaryResponse = { trip: TripSummaryDetail }
+
 const ICONS: Record<string, string> = {
   'uber-go': '🚗',
   'uber-moto': '🛵',
@@ -164,19 +166,23 @@ function getTripTitle(trip: TripSummaryDetail, viewMode: 'confirmed' | 'history'
 
 export default function TripSummary({
   tripHistoryId,
+  initial,
   viewMode,
 }: {
   tripHistoryId: string
+  /** The trip, if the page loaded it. */
+  initial?: TripSummaryResponse
   viewMode: 'confirmed' | 'history'
 }) {
   const [copyStatus, setCopyStatus] = useState<string | null>(null)
   const { data, failure, retry, regionRef } = useLoad(
     tripHistoryId,
-    (signal) => requestJson<{ trip: TripSummaryDetail }>(
+    (signal) => requestJson<TripSummaryResponse>(
       `/api/trip-input/history/${encodeURIComponent(tripHistoryId)}`,
       { signal, fallback: 'Something went wrong while loading this trip. Please try again.' },
     ),
     'Something went wrong while loading this trip. Please try again.',
+    { initial },
   )
   const trip = data?.trip ?? null
 

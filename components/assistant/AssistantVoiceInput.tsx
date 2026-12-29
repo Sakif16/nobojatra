@@ -2,7 +2,7 @@
 
 import { Loader2, Mic, Square } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { VOICE_MAX_SECONDS, type VoiceLanguage } from "@/lib/assistant/voice-audio";
+import { VOICE_CONTENT_TYPE, VOICE_MAX_SECONDS, type VoiceLanguage } from "@/lib/assistant/voice-audio";
 import { startVoiceRecording, type VoiceRecording } from "@/lib/assistant/voice-recording";
 import { requestJson, RequestError } from "@/lib/request-error";
 import { cn } from "@/lib/utils";
@@ -64,7 +64,7 @@ export default function AssistantVoiceInput({ language, onLanguageChange, onTran
       const audio = await recording.stop();
       const { text } = await requestJson<{ text: string }>("/api/assistant/transcribe", {
         method: "POST",
-        headers: { "Content-Type": "audio/wav", "X-Voice-Language": active.language },
+        headers: { "Content-Type": VOICE_CONTENT_TYPE, "X-Voice-Language": active.language },
         body: audio,
         signal: active.controller.signal,
         fallback: "The recording could not be transcribed. Please try again.",

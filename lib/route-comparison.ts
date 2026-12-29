@@ -81,9 +81,9 @@ export function describeTollResult(routes: Tolled[], avoidTolls: boolean): strin
 // ── Detours ──
 
 /** A route this many times the straight-line distance is a long way round. */
-export const LONG_DETOUR_RATIO = 3;
+const LONG_DETOUR_RATIO = 3;
 /** Short trips often wind about, so a small number of extra km isn't a warning. */
-export const LONG_DETOUR_EXTRA_KM = 10;
+const LONG_DETOUR_EXTRA_KM = 10;
 
 /**
  * Warns when avoiding tolls has sent a route a long way round. Where the only

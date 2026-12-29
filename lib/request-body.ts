@@ -7,7 +7,7 @@
  * as empty. Every handler that takes an object goes through here instead and
  * answers both cases with a 400.
  */
-export type JsonObjectResult<T> =
+type JsonObjectResult<T> =
   | { ok: true; body: T }
   | { ok: false; message: string };
 

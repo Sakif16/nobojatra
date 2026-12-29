@@ -55,25 +55,23 @@ function AlertRow({
   onDismiss,
   onSnooze,
   onOpenLink,
-  pending,
 }: {
   alert: AlertView;
   weatherNote: string | null;
   onDismiss: (id: string) => void;
   onSnooze: (id: string) => void;
   onOpenLink: () => void;
-  pending: boolean;
 }) {
   const Icon = alert.severity === "critical" ? AlertTriangle : Info;
 
   return (
-    <li className={cn("border-b border-border px-1 py-1 last:border-b-0", pending && "opacity-50")}>
+    <li className="border-b border-border px-1 py-1 last:border-b-0">
       <ListRow staticRow className="items-start" leading={<Icon className={cn("size-4", SEVERITY_STYLES[alert.severity])} aria-hidden />} title={alert.title}
         meta={<><span className={cn("mt-0.5 block", !alert.href && "line-clamp-1")} title={alert.message}>{alert.message}</span>{weatherNote && <span className="mt-1 flex items-start gap-1.5 text-foreground"><CloudRain className="mt-0.5 size-3.5 shrink-0 text-primary" aria-hidden /><span>{weatherNote}</span></span>}<span className="mt-1 block text-xs">{timeAgo(alert.createdAt)}</span>
           <span className="mt-2 flex flex-wrap gap-2">
             {alert.href && <Link href={alert.href} onClick={onOpenLink} className="inline-flex items-center rounded-md border border-primary px-2 py-1 text-xs font-medium text-primary hover:bg-primary/10">View trip</Link>}
-            <button type="button" onClick={() => onDismiss(alert.id)} disabled={pending} className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs font-medium text-foreground hover:bg-muted disabled:pointer-events-none"><X className="size-3" aria-hidden /> Dismiss</button>
-            <button type="button" onClick={() => onSnooze(alert.id)} disabled={pending} className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-muted disabled:pointer-events-none"><Clock3 className="size-3" aria-hidden /> Snooze 1h</button>
+            <button type="button" onClick={() => onDismiss(alert.id)} className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs font-medium text-foreground hover:bg-muted"><X className="size-3" aria-hidden /> Dismiss</button>
+            <button type="button" onClick={() => onSnooze(alert.id)} className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-muted"><Clock3 className="size-3" aria-hidden /> Snooze 1h</button>
           </span></>} />
     </li>
   );
@@ -86,7 +84,6 @@ export default function NotificationCenter({
   loadFailure,
   actionError,
   onRetry,
-  pendingIds,
   onDismiss,
   onSnooze,
   onDismissAll,
@@ -103,7 +100,6 @@ export default function NotificationCenter({
   /** Something done to the list failed. It is shown above the list. */
   actionError: string | null;
   onRetry: () => void;
-  pendingIds: string[];
   onDismiss: (id: string) => void;
   onSnooze: (id: string) => void;
   onDismissAll: () => void;
@@ -178,7 +174,6 @@ export default function NotificationCenter({
                 onDismiss={onDismiss}
                 onSnooze={onSnooze}
                 onOpenLink={onOpenLink}
-                pending={pendingIds.includes(alert.id)}
               />
             ))}
           </ul>

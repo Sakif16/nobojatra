@@ -1,10 +1,11 @@
 import { auth } from "@/lib/auth";
+import { withRequestLogging } from "@/lib/error-reporting";
 import {
   deleteSavedTrip,
-  getSavedTrip,
   MAX_TRIP_NAME_LENGTH,
   SavedTripError,
   updateSavedTrip,
+  type SavedTripDetail,
   type SavedTripPatch,
 } from "@/lib/saved-trips";
 import {
@@ -53,67 +54,26 @@ function firstValidationError(errors: TripValidationErrors) {
   );
 }
 
-export async function GET(req: NextRequest, { params }: RouteContext) {
-  const session = await auth.api.getSession({ headers: req.headers });
-
-  if (!session) return unauthorized();
-
-  const { savedTripId } = await params;
-  const trip = await getSavedTrip(session.user.id, savedTripId);
-
-  if (!trip) return notFound();
-
-  return NextResponse.json({ success: true, trip });
+/** An edit that was refused, with the answer to send for it. */
+class InvalidEdit extends Error {
+  constructor(message: string, readonly errors?: TripValidationErrors) {
+    super(message);
+  }
 }
 
-export async function PATCH(req: NextRequest, { params }: RouteContext) {
-  const session = await auth.api.getSession({ headers: req.headers });
-
-  if (!session) return unauthorized();
-
-  const { savedTripId } = await params;
-
-  let body: SavedTripUpdateBody;
-  try {
-    body = (await req.json()) as SavedTripUpdateBody;
-  } catch {
-    return NextResponse.json(
-      { success: false, message: "Request body must be valid JSON." },
-      { status: 400 },
-    );
-  }
-
-  if (!body || typeof body !== "object" || Array.isArray(body)) {
-    return NextResponse.json(
-      { success: false, message: "Request body must be a JSON object." },
-      { status: 400 },
-    );
-  }
-
-  const existing = await getSavedTrip(session.user.id, savedTripId);
-
-  if (!existing) return notFound();
-
+/** Checks an edit against the trip as stored, and says what to change. */
+function readPatch(body: SavedTripUpdateBody, existing: SavedTripDetail): SavedTripPatch {
   const patch: SavedTripPatch = {};
 
   if (body.name !== undefined) {
     const name = typeof body.name === "string" ? body.name.trim() : "";
 
     if (!name) {
-      return NextResponse.json(
-        { success: false, message: "Give this trip a name." },
-        { status: 400 },
-      );
+      throw new InvalidEdit("Give this trip a name.");
     }
 
     if (name.length > MAX_TRIP_NAME_LENGTH) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: `Trip name must be ${MAX_TRIP_NAME_LENGTH} characters or fewer.`,
-        },
-        { status: 400 },
-      );
+      throw new InvalidEdit(`Trip name must be ${MAX_TRIP_NAME_LENGTH} characters or fewer.`);
     }
 
     patch.name = name;
@@ -146,24 +106,14 @@ export async function PATCH(req: NextRequest, { params }: RouteContext) {
     );
 
     if (!validation.success) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: firstValidationError(validation.errors),
-          errors: validation.errors,
-        },
-        { status: 400 },
-      );
+      throw new InvalidEdit(firstValidationError(validation.errors), validation.errors);
     }
 
     patch.trip = validation.data;
   }
 
   if (Object.keys(patch).length === 0) {
-    return NextResponse.json(
-      { success: false, message: "Nothing to update." },
-      { status: 400 },
-    );
+    throw new InvalidEdit("Nothing to update.");
   }
 
   if (body.expectedUpdatedAt !== undefined) {
@@ -171,26 +121,57 @@ export async function PATCH(req: NextRequest, { params }: RouteContext) {
       typeof body.expectedUpdatedAt !== "string" ||
       Number.isNaN(Date.parse(body.expectedUpdatedAt))
     ) {
-      return NextResponse.json(
-        { success: false, message: "expectedUpdatedAt must be a date." },
-        { status: 400 },
-      );
+      throw new InvalidEdit("expectedUpdatedAt must be a date.");
     }
 
     patch.expectedUpdatedAt = body.expectedUpdatedAt;
+  }
+
+  return patch;
+}
+
+async function handlePatch(req: NextRequest, { params }: RouteContext) {
+  const session = await auth.api.getSession({ headers: req.headers });
+
+  if (!session) return unauthorized();
+
+  const { savedTripId } = await params;
+
+  let body: SavedTripUpdateBody;
+  try {
+    body = (await req.json()) as SavedTripUpdateBody;
+  } catch {
+    return NextResponse.json(
+      { success: false, message: "Request body must be valid JSON." },
+      { status: 400 },
+    );
+  }
+
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return NextResponse.json(
+      { success: false, message: "Request body must be a JSON object." },
+      { status: 400 },
+    );
   }
 
   try {
     const trip = await updateSavedTrip({
       userId: session.user.id,
       savedTripId,
-      patch,
+      getPatch: (existing) => readPatch(body, existing),
     });
 
     if (!trip) return notFound();
 
     return NextResponse.json({ success: true, trip });
   } catch (error) {
+    if (error instanceof InvalidEdit) {
+      return NextResponse.json(
+        { success: false, message: error.message, ...(error.errors ? { errors: error.errors } : {}) },
+        { status: 400 },
+      );
+    }
+
     if (error instanceof SavedTripError) {
       return NextResponse.json(
         { success: false, message: error.userMessage },
@@ -207,7 +188,7 @@ export async function PATCH(req: NextRequest, { params }: RouteContext) {
   }
 }
 
-export async function DELETE(req: NextRequest, { params }: RouteContext) {
+async function handleDelete(req: NextRequest, { params }: RouteContext) {
   const session = await auth.api.getSession({ headers: req.headers });
 
   if (!session) return unauthorized();
@@ -219,3 +200,6 @@ export async function DELETE(req: NextRequest, { params }: RouteContext) {
 
   return NextResponse.json({ success: true, message: "Saved trip deleted." });
 }
+
+export const PATCH = withRequestLogging("saved-trip", "mongodb", handlePatch);
+export const DELETE = withRequestLogging("saved-trip", "mongodb", handleDelete);

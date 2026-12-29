@@ -36,6 +36,7 @@ import {
 } from '@/lib/fare-sorting'
 import type { RankingSummary, RiskBasis, TravelPriority } from '@/lib/ranking-core'
 import { describeCloseCall, describeFareOverlap, describeRanking, describeRankingDetails, describeTimeExclusion, explainRide } from '@/lib/ranking-text'
+import { getKnownRouteLine } from '@/lib/known-routes'
 import { requestJson, toRequestFailure } from '@/lib/request-error'
 import { ROUTE_COLORS, TRAFFIC_LEVEL_LABELS, type LatLng, type RouteResult, type TripTrafficResult } from '@/lib/routing'
 import { useLoad } from '@/lib/use-load'
@@ -203,18 +204,25 @@ function getFareAdjustmentLabel(adjustment: FareAdjustment | null | undefined) {
   return `Condition adjusted x${adjustment.multiplier.toFixed(2)}: ${notes}${more}`
 }
 
+async function loadFares(tripHistoryId: string, routeId: string, signal: AbortSignal) {
+  // Coming from the planner, the route's line is already here.
+  const line = getKnownRouteLine(tripHistoryId, routeId)
+  const fares = await requestJson<FaresApiResponse>('/api/fares', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tripHistoryId, routeId, ...(line ? { withLine: false } : {}) }),
+    signal,
+    fallback: LOAD_FALLBACK,
+  })
+  return line && fares.map ? { ...fares, map: { ...fares.map, route: { ...fares.map.route, coords: line } } } : fares
+}
+
 export default function FareResults({ tripHistoryId, routeId }: {
   tripHistoryId: string; routeId: string
 }) {
   const { data, failure, loading, retry, regionRef } = useLoad(
     JSON.stringify([tripHistoryId, routeId]),
-    (signal) => requestJson<FaresApiResponse>('/api/fares', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tripHistoryId, routeId }),
-      signal,
-      fallback: LOAD_FALLBACK,
-    }),
+    (signal) => loadFares(tripHistoryId, routeId, signal),
     LOAD_FALLBACK,
   )
   // The trip's country, from the API rather than from context: this page
@@ -361,6 +369,8 @@ export default function FareResults({ tripHistoryId, routeId }: {
       })
 
       window.dispatchEvent(new Event('notifications:refresh'))
+      // Pages kept from before this plan don't have it.
+      router.refresh()
       router.push(`/trip-summary?tripHistoryId=${saved.tripHistoryId}`)
     } catch (error) {
       setConfirmError(toRequestFailure(error, SAVE_FALLBACK).message)

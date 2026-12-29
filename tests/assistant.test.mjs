@@ -101,8 +101,15 @@ test("model failures become messages a user can read", async () => {
 
 // ── Place resolution ──
 
+/** Both steps for one place on its own, as a trip takes them for each of its places. */
+async function resolvePlace(query, options) {
+  const { decidePlace, lookupPlace } = load("lib/assistant/places.ts");
+  const looked = await lookupPlace(query, options);
+  if (looked.status === "known") return { status: "ok", place: looked.place, alternatives: [], guessed: false };
+  return looked.status === "error" ? looked : decidePlace(query, looked.results, options.near);
+}
+
 test("places come from chosen chips, then saved places, then search", async () => {
-  const { resolvePlace } = load("lib/assistant/places.ts");
   const searches = [];
   const search = (results) => async (query) => { searches.push(query); return { ok: true, results }; };
   const dhanmondi = { label: "Dhanmondi, Dhaka", lat: 23.74, lng: 90.37 };
@@ -306,7 +313,6 @@ test("a place with a namesake far away is the one near the rest of the trip", as
   assert.equal(calls.plan[0].stops[0].label, "বনানী, ঢাকা");
 
   // On its own, with nothing to be near, the better-known one is kept.
-  const { resolvePlace } = load("lib/assistant/places.ts");
   const alone = await resolvePlace("Banani", { search: async () => ({ ok: true, results: [{ label: "Banani, Sylhet", lat: 24.9, lng: 91.87, importance: 0.5 }, { label: "বনানী, ঢাকা", lat: 23.79, lng: 90.4, importance: 0.3 }] }) });
   assert.equal(alone.place.label, "Banani, Sylhet");
 });
@@ -588,7 +594,6 @@ const nextServer = {
 
 function endpoint({ signedIn = true, chat, profile = null, store = assistantStore(), userId = "user-1", information = {}, searchPlaces, savePlan, spend } = {}) {
   const handlers = { search: [], routes: [], fares: [], selections: [] };
-  const json = (body, status = 200) => Response.json(body, { status });
   const route = load("app/api/assistant/route.ts", {
     "next/server": nextServer,
     "@/lib/auth": { auth: { api: { getSession: async () => (signedIn ? { user: { id: userId, name: "Private Name", email: "private@example.com" } } : null) } } },
@@ -597,10 +602,23 @@ function endpoint({ signedIn = true, chat, profile = null, store = assistantStor
     "@/lib/assistant/ollama": { ...ollama(budget(spend)), ...(chat ? { ollamaChat: chat } : {}) },
     "@/lib/mongodb": async () => {},
     "@/models/UserProfile": { findOne: () => ({ select: () => ({ lean: async () => profile }) }) },
-    "@/app/api/trip-input/place-search/route": { GET: async (req) => { handlers.search.push(req); return json({ success: true, data: searchPlaces?.(req) ?? [{ label: "Gulshan, Dhaka", lat: 23.79, lng: 90.41, importance: 0.6 }] }); } },
-    "@/app/api/trip-input/routes/route": { POST: async (req) => { handlers.routes.push(req); return json({ success: true, data: { routes: ROUTES, tripHistoryId: "trip-1" } }); } },
-    "@/app/api/fares/route": { POST: async (req) => { handlers.fares.push(req); return json(FARES); } },
-    "@/app/api/trip-input/select/route": { POST: async (req) => { handlers.selections.push(req); return savePlan ? savePlan(req) : json({ success: true, tripHistoryId: "trip-1" }); } },
+    "@/lib/place-search": { findPlaces: async (userId, query, country) => {
+      const search = { userId, query, country };
+      handlers.search.push(search);
+      return { ok: true, results: searchPlaces?.(search) ?? [{ label: "Gulshan, Dhaka", lat: 23.79, lng: 90.41, importance: 0.6 }] };
+    } },
+    "@/lib/route-search": { searchRoutes: async (userId, trip) => {
+      handlers.routes.push({ userId, trip });
+      return { status: 200, body: { success: true, data: { routes: ROUTES, tripHistoryId: "trip-1" } } };
+    } },
+    "@/lib/fares": {
+      createFareReads: () => ({}),
+      getFares: async (userId, request) => { handlers.fares.push({ userId, ...request }); return { status: 200, body: FARES }; },
+    },
+    "@/lib/plan-selection": { savePlan: async (userId, selection) => {
+      handlers.selections.push({ userId, selection });
+      return savePlan?.(selection) ?? { status: 200, body: { success: true, tripHistoryId: "trip-1" } };
+    } },
     ...budget(spend),
   });
   return { POST: route.POST, handlers, store };
@@ -801,7 +819,7 @@ test("an unreadable Groq traffic reply is recovered without repeating the traffi
   try {
     const api = endpoint({
       profile: { country: "US" },
-      searchPlaces: (request) => /Queens/i.test(request.url)
+      searchPlaces: (request) => /Queens/i.test(request.query)
         ? [{ label: "Queens, New York", lat: 40.72, lng: -73.82 }]
         : [{ label: "Manhattan, New York", lat: 40.78, lng: -73.97 }],
       information: { routeTraffic: async (...args) => {
@@ -842,7 +860,7 @@ test("an unreadable Groq traffic reply is recovered without repeating the traffi
   }
 });
 
-test("the endpoint streams a full answer using the app's own endpoints, with the user's session", async () => {
+test("the endpoint streams a full answer using the app's own search, routes and fares, as the signed-in user", async () => {
   const previous = { key: process.env.OLLAMA_API_KEY, fetch: globalThis.fetch };
   const sent = [];
   const answers = [
@@ -863,13 +881,13 @@ test("the endpoint streams a full answer using the app's own endpoints, with the
     assert.equal(api.store.docs[0].messages.length, 2);
     assert.equal(stream.find((event) => event.type === "card").card.passengers, 2);
 
-    // Place search, routes and fares were the app's endpoints, called as this user.
+    // Place search, routes and fares were the app's own, asked for as this user.
     assert.equal(api.handlers.search.length, 2);
-    assert.equal(api.handlers.search[0].headers.get("cookie"), "session=abc");
-    assert.equal(new URL(api.handlers.search[0].url).searchParams.get("country"), "BD");
+    assert.equal(api.handlers.search[0].userId, "user-1");
+    assert.equal(api.handlers.search[0].country, "BD");
     assert.equal(api.handlers.routes.length, 1);
     assert.equal(api.handlers.fares.length, 1);
-    assert.equal(api.handlers.routes[0].headers.get("cookie"), "session=abc");
+    assert.equal(api.handlers.routes[0].userId, "user-1");
 
     // The user's name and email never reach the model.
     assert.doesNotMatch(JSON.stringify(sent), /Private Name|private@example\.com|user-1/);
@@ -907,7 +925,7 @@ test("picking Manhattan for a repeated Queens traffic query streams a map withou
           name: "get_traffic", arguments: { origin: "Queens", destination: "Manhattan", country: "US", presentation: "overview" },
         }] };
       },
-      searchPlaces: (req) => new URL(req.url).searchParams.get("query") === "Queens"
+      searchPlaces: (req) => req.query === "Queens"
         ? [queens]
         : [{ ...manhattan, importance: 0.5 }, { ...kansas, importance: 0.48 }],
       information: { routeTraffic: async (...args) => {
@@ -957,9 +975,9 @@ test("chat commands open the existing route and save a ride through the planner 
         assert.equal(modelCalls, 2);
         return { content: "The route is ready.", toolCalls: [], usage };
       },
-      savePlan: async (request) => (await request.clone().json()).provider === "premier"
-        ? Response.json({ success: false, message: "That vehicle is no longer available." }, { status: 422 })
-        : Response.json({ success: true, tripHistoryId: "trip-1" }),
+      savePlan: ({ provider }) => provider === "premier"
+        ? { status: 422, body: { success: false, message: "That vehicle is no longer available." } }
+        : undefined,
     });
     const planned = await events(await post(api, { message: "Create a route from Gulshan to Banani on the map" }));
     const { id: conversationId } = planned.find((event) => event.type === "conversation");
@@ -978,8 +996,8 @@ test("chat commands open the existing route and save a ride through the planner 
     const saved = await events(await post(api, { conversationId, message: "Save Go on route 2" }));
     assert.deepEqual(saved.find((event) => event.type === "card").card, { kind: "saved-plan", tripHistoryId: "trip-1" });
     assert.match(saved.find((event) => event.type === "reply").text, /saved your plan with Go/);
-    assert.equal(api.handlers.selections[0].headers.get("cookie"), "session=abc");
-    assert.deepEqual(await api.handlers.selections[0].json(), { tripHistoryId: "trip-1", routeId: "route-2", provider: "go", vehicleType: "car" });
+    assert.equal(api.handlers.selections[0].userId, "user-1");
+    assert.deepEqual(api.handlers.selections[0].selection, { tripHistoryId: "trip-1", routeId: "route-2", provider: "go", vehicleType: "car" });
     assert.equal(api.store.docs[0].messages.at(-1).cards[0].kind, "saved-plan");
 
     const unavailable = await events(await post(api, { conversationId, message: "Confirm Premier" }));
@@ -1045,7 +1063,7 @@ test("a saved question and the selected visible answer continue the same trip re
 
     const continued = await events(await post(api, { conversationId: asked[0].id, message: card.options[1] }));
     assert.equal(continued.find((event) => event.type === "card").card.kind, "trip");
-    assert.deepEqual((await api.handlers.routes[0].json()).origin, work);
+    assert.deepEqual(api.handlers.routes[0].trip.origin, work);
     assert.deepEqual(promptHistory[1].slice(-3), [
       { role: "user", content: "Plan a trip to Gulshan." },
       { role: "assistant", content: question },
@@ -1074,7 +1092,7 @@ test("a broad destination preserves the itinerary when the user clicks a place o
   try {
     const api = endpoint({
       profile: { country: "US" },
-      searchPlaces: (req) => geo.get(new URL(req.url).searchParams.get("query")) ?? [],
+      searchPlaces: (req) => geo.get(req.query) ?? [],
       chat: async ({ messages }) => {
         const usage = { input: 1, output: 1 };
         assert.equal(messages.at(-1).content, original, "Resolving a place should need no additional model reply.");
@@ -1093,17 +1111,17 @@ test("a broad destination preserves the itinerary when the user clicks a place o
 
     const picked = await events(await post(api, { conversationId: asked[0].id, message: 'For "Queens", use Astoria.', pick: { query: card.query, place: card.options[0] } }));
     assert.ok(picked.some(({ type }) => type === "open-map"));
-    const clicked = await api.handlers.routes[0].json();
+    const clicked = api.handlers.routes[0].trip;
     assert.deepEqual(clicked.origin, manhattan);
     assert.deepEqual(clicked.destination, astoria);
     assert.equal(clicked.stops[0].label, station.label);
     assert.equal(clicked.passengerCount, 3);
-    assert.ok(api.handlers.search.every((req) => new URL(req.url).searchParams.get("query") !== "Queens"));
+    assert.ok(api.handlers.search.every((req) => req.query !== "Queens"));
 
     const askedAgain = await events(await post(api, { message: original }));
     const answered = await events(await post(api, { conversationId: askedAgain[0].id, message: "Forest Hills", answerPlace: "Queens" }));
     assert.ok(answered.some(({ type }) => type === "open-map"));
-    const typed = await api.handlers.routes[1].json();
+    const typed = api.handlers.routes[1].trip;
     assert.deepEqual(typed.origin, manhattan);
     assert.deepEqual(typed.destination, forestHills);
     assert.deepEqual(typed.stops, clicked.stops);
@@ -1142,7 +1160,7 @@ test("typing Astoria after a provider error resumes an older Queens place choice
     const api = endpoint({
       store, profile: { country: "US" },
       chat: async () => assert.fail("The assistant already has the itinerary and a verified destination."),
-      searchPlaces: (req) => new URL(req.url).searchParams.get("query") === "manhattan" ? [manhattan] : [],
+      searchPlaces: (req) => req.query === "manhattan" ? [manhattan] : [],
     });
     const output = await events(await post(api, { conversationId: chat.id, message: "astoria" }));
     assert.deepEqual(output.find(({ type }) => type === "open-map"), {
@@ -1192,8 +1210,8 @@ test("weather routes cross-country place searches through the signed-in session 
     assert.equal(card.timeZone, "Europe/London");
     assert.deepEqual(card.map, { country: "UK", lat: 51.5, lng: -0.12 });
     assert.deepEqual(api.store.docs[0].messages[1].cards, [card]);
-    assert.equal(new URL(api.handlers.search[0].url).searchParams.get("country"), "UK");
-    assert.equal(api.handlers.search[0].headers.get("cookie"), "session=abc");
+    assert.equal(api.handlers.search[0].country, "UK");
+    assert.equal(api.handlers.search[0].userId, "user-1");
     assert.equal(api.store.docs[0].country, "BD");
     assert.equal(api.handlers.routes.length, 0);
 
@@ -1361,7 +1379,8 @@ test("foreign chats, another country, full chats and forged focus trips are reje
       [{ conversationId: own.id, focusTrip: { tripHistoryId: "fake", routeId: "fake" } }, 400],
       [{ pick: { query: "home", place: { label: "London", lat: 51.5, lng: -0.1 } } }, 400],
     ]) assert.equal((await post(api, { message: "hi", ...extra })).status, status);
-    store.docs.find((doc) => doc._id === own.id).messages = Array.from({ length: 50 }, () => ({ role: "user", text: "hi", cards: [] }));
+    // Only the latest messages are loaded, so what counts is how many it holds.
+    store.docs.find((doc) => doc._id === own.id).messageCount = 50;
     assert.equal((await post(api, { message: "hi", conversationId: own.id })).status, 409);
     assert.equal(store.docs.length, 3);
   } finally {

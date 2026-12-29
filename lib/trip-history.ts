@@ -9,6 +9,7 @@ import {
 } from "@/lib/country-config";
 import type { FareSource } from "@/lib/fare-source";
 import dbConnect from "@/lib/mongodb";
+import { encodeRouteLine } from "@/lib/route-line";
 import type { RouteResult } from "@/lib/routing";
 import type { TripLocation, ValidatedTripInput } from "@/lib/trip-input";
 import { formatTripMonth, getLocalMonthKey } from "@/lib/trip-time";
@@ -22,7 +23,7 @@ import { Types } from "mongoose";
  * routes, and an account's history only grows, so every list is bounded and
  * leaves the route geometry out. The screens say when a list has been cut off.
  */
-export const HISTORY_LIMITS = {
+const HISTORY_LIMITS = {
   savedPlans: 100,
   /** Saved plans read to find those, since their dates are checked after. */
   savedPlansRead: 1_000,
@@ -52,6 +53,17 @@ function serializeLocation(location: TripLocation) {
   };
 }
 
+/** Leaves out the route lines, which are most of a long trip's size. */
+const WITHOUT_ROUTE_LINES = "-routeOptions.coords -routeOptions.line -selectedRoute.coords";
+
+/** One of a trip's stored routes, as its selectedRoute holds it: the line stays in routeOptions. */
+function toSelectedRoute<T extends object>(route: T) {
+  const selected: T & { coords?: unknown; line?: unknown } = { ...route };
+  delete selected.coords;
+  delete selected.line;
+  return selected;
+}
+
 function serializeRoute(route: RouteResult) {
   return {
     routeId: route.id,
@@ -60,7 +72,7 @@ function serializeRoute(route: RouteResult) {
     travelDurationMin: route.travelDurationMin ?? route.durationMin,
     dwellDurationMin: route.dwellDurationMin ?? 0,
     durationMin: route.durationMin,
-    coords: route.coords,
+    line: encodeRouteLine(route.coords),
     legs: route.legs,
     ...(route.tollShare === undefined ? {} : { tollShare: route.tollShare }),
   };
@@ -97,7 +109,7 @@ type StoredActivityTrip = {
   createdAt?: Date | string | null;
 };
 
-export type MonthlyTripActivityGroup = {
+type MonthlyTripActivityGroup = {
   monthKey: string;
   monthLabel: string;
   trips: RecentTrip[];
@@ -247,7 +259,7 @@ export async function getScheduledTrips(userId: string): Promise<ScheduledTripLi
     scheduledAt: { $gt: new Date() },
   })
     // The card needs the chosen route's legs and ids, not anyone's polyline.
-    .select("-routeOptions.coords -routeOptions.legs -selectedRoute.coords")
+    .select(`${WITHOUT_ROUTE_LINES} -routeOptions.legs`)
     .sort({ scheduledAt: 1 })
     .limit(HISTORY_LIMITS.scheduledTrips)
     .lean();
@@ -328,19 +340,17 @@ export async function getTripHistoryActivityData(
   const oldestMonthKey = oldestMonthStart.toISOString().slice(0, 7);
   const monthlyFrom = new Date(oldestMonthStart.getTime() - 24 * 60 * 60 * 1000);
 
-  // One row past each limit says whether the list was cut off.
-  const [lastSevenDayRecords, monthlyRecords] = (await Promise.all([
-    TripHistory.find({ userId, createdAt: { $gte: sevenDaysAgo } })
-      .select(SEARCH_ROW_FIELDS)
-      .sort({ createdAt: -1 })
-      .limit(HISTORY_LIMITS.recentSearches + 1)
-      .lean(),
-    TripHistory.find({ userId, createdAt: { $gte: monthlyFrom } })
-      .select(SEARCH_ROW_FIELDS)
-      .sort({ createdAt: -1 })
-      .limit(HISTORY_LIMITS.monthlySearches + 1)
-      .lean(),
-  ])) as [StoredActivityTrip[], StoredActivityTrip[]];
+  // One row past the limit says whether the list was cut off.
+  const monthlyRecords = (await TripHistory.find({ userId, createdAt: { $gte: monthlyFrom } })
+    .select(SEARCH_ROW_FIELDS)
+    .sort({ createdAt: -1 })
+    .limit(HISTORY_LIMITS.monthlySearches + 1)
+    .lean()) as StoredActivityTrip[];
+  // Newest first, and more of them than the last seven days can show, so that
+  // list is the start of this one.
+  const lastSevenDayRecords = monthlyRecords.filter(
+    (record) => record.createdAt != null && new Date(record.createdAt) >= sevenDaysAgo,
+  );
 
   const groups = new Map<string, MonthlyTripActivityGroup>();
 
@@ -386,8 +396,8 @@ export async function createTripHistoryRecord({
 }) {
   await dbConnect();
 
-  const selectedRoute = routes[0] ? serializeRoute(routes[0]) : null;
 
+  const routeOptions = routes.map(serializeRoute);
   const record = await TripHistory.create({
     userId,
     country,
@@ -399,10 +409,10 @@ export async function createTripHistoryRecord({
     departureMode: trip.departureMode,
     scheduledAt: trip.scheduledAt ? new Date(trip.scheduledAt) : null,
     timeZone: trip.timeZone,
-    routeOptions: routes.map(serializeRoute),
-    selectedRoute,
-    distanceKm: selectedRoute?.distanceKm ?? null,
-    durationMin: selectedRoute?.durationMin ?? null,
+    routeOptions,
+    selectedRoute: routeOptions[0] ? toSelectedRoute(routeOptions[0]) : null,
+    distanceKm: routes[0]?.distanceKm ?? null,
+    durationMin: routes[0]?.durationMin ?? null,
   });
 
   return String(record._id);
@@ -423,19 +433,10 @@ export async function updateSelectedTripRoute({
 
   await dbConnect();
 
-  const record = await TripHistory.findOne({
-    _id: tripHistoryId,
-    userId,
-  });
-
-  if (!record) {
-    return null;
-  }
-
-  const routeOptions = Array.isArray(record.routeOptions)
-    ? record.routeOptions
-    : [];
-  const selectedRoute = routeOptions.find(
+  const record = await TripHistory.findOne({ _id: tripHistoryId, userId })
+    .select(WITHOUT_ROUTE_LINES)
+    .lean();
+  const selectedRoute = record?.routeOptions?.find(
     (route: { routeId?: string }) => route.routeId === routeId
   );
 
@@ -451,27 +452,25 @@ export async function updateSelectedTripRoute({
   const vehicleChoiceCleared =
     record.selectedRoute?.routeId !== routeId && record.selectedVehicle != null;
 
-  if (vehicleChoiceCleared) {
-    record.selectedVehicle = null;
-    record.selectionSnapshot = null;
-    record.selectedAt = null;
-  }
+  const { matchedCount } = await TripHistory.updateOne(
+    { _id: tripHistoryId, userId },
+    {
+      $set: {
+        selectedRoute,
+        distanceKm: selectedRoute.distanceKm,
+        durationMin: selectedRoute.durationMin,
+        ...(vehicleChoiceCleared ? { selectedVehicle: null, selectionSnapshot: null, selectedAt: null } : {}),
+      },
+    },
+    { runValidators: true },
+  );
 
-  record.selectedRoute = selectedRoute;
-  record.distanceKm = selectedRoute.distanceKm;
-  record.durationMin = selectedRoute.durationMin;
-  await record.save();
-
-  return {
-    id: String(record._id),
-    selectedRoute,
-    vehicleChoiceCleared,
-  };
+  return matchedCount === 1 ? { vehicleChoiceCleared } : null;
 }
 
 // ── Trip Summary & Trip History ─────────────────────────────────────────
 
-export type SelectedVehicleInput = {
+type SelectedVehicleInput = {
   vehicleRateId?: string | null;
   provider: string;
   vehicleType: string;
@@ -485,7 +484,7 @@ export type SelectedVehicleInput = {
   fareSourceNote?: string | null;
 };
 
-export type SelectionWeatherSnapshot = {
+type SelectionWeatherSnapshot = {
   source: "route_midpoint" | "dhaka_fallback";
   /** A forecast for the departure, or the weather when the plan was saved. */
   kind?: "current" | "forecast";
@@ -498,7 +497,7 @@ export type SelectionWeatherSnapshot = {
   severityBand: "low" | "moderate" | "severe";
 } | null;
 
-export type SelectionTrafficSnapshot = {
+type SelectionTrafficSnapshot = {
   congestionIndexPercent: number;
   congestionLevel: "low" | "moderate" | "high" | "severe";
   isPeakHour: boolean;
@@ -506,14 +505,14 @@ export type SelectionTrafficSnapshot = {
   baselineDurationMin: number;
 } | null;
 
-export type SelectionSnapshotInput = {
+type SelectionSnapshotInput = {
   weather: SelectionWeatherSnapshot;
   weatherUnavailable: boolean;
   traffic: SelectionTrafficSnapshot;
   trafficUnavailable: boolean;
 };
 
-export type TripSummaryItineraryLeg = {
+type TripSummaryItineraryLeg = {
   fromLabel: string;
   toLabel: string;
   distanceKm: number;
@@ -602,18 +601,21 @@ function getSummaryItinerary(route: StoredRouteSnapshot | null | undefined) {
  * Confirms a vehicle for a trip: re-anchors the selected route (in case the
  * user picked a different route card than what was last saved), stores the
  * vehicle by value, and stamps a weather/traffic snapshot for that instant.
- * Returns null if the trip or route isn't found/owned by this user.
+ *
+ * `route` is one of the trip's own stored routes, which the caller has already
+ * loaded to price it. It is all written in one update, so the vehicle can't end
+ * up beside a different route. Returns null if this user has no such trip.
  */
 export async function saveVehicleSelection({
   userId,
   tripHistoryId,
-  routeId,
+  route,
   vehicle,
   snapshot,
 }: {
   userId: string;
   tripHistoryId: string;
-  routeId: string;
+  route: { distanceKm?: unknown; durationMin?: unknown };
   vehicle: SelectedVehicleInput;
   snapshot: SelectionSnapshotInput;
 }) {
@@ -621,29 +623,23 @@ export async function saveVehicleSelection({
 
   await dbConnect();
 
-  const record = await TripHistory.findOne({ _id: tripHistoryId, userId });
-  if (!record) return null;
+  const now = new Date();
+  const { matchedCount } = await TripHistory.updateOne(
+    { _id: tripHistoryId, userId },
+    {
+      $set: {
+        selectedRoute: toSelectedRoute(route),
+        distanceKm: route.distanceKm,
+        durationMin: route.durationMin,
+        selectedVehicle: vehicle,
+        selectionSnapshot: { ...snapshot, capturedAt: now },
+        selectedAt: now,
+      },
+    },
+    { runValidators: true },
+  );
 
-  const routeOptions = Array.isArray(record.routeOptions) ? record.routeOptions : [];
-  const matchedRoute =
-    routeOptions.find((route: { routeId?: string }) => route.routeId === routeId) ??
-    (record.selectedRoute?.routeId === routeId ? record.selectedRoute : null);
-
-  if (!matchedRoute) return null;
-
-  record.selectedRoute = matchedRoute;
-  record.distanceKm = matchedRoute.distanceKm;
-  record.durationMin = matchedRoute.durationMin;
-  record.selectedVehicle = vehicle;
-  record.selectionSnapshot = {
-    ...snapshot,
-    capturedAt: new Date(),
-  };
-  record.selectedAt = new Date();
-
-  await record.save();
-
-  return { id: String(record._id) };
+  return matchedCount === 1 ? { id: tripHistoryId } : null;
 }
 
 export type TripSummaryDetail = {
@@ -698,7 +694,9 @@ export async function getTripSummary(
 
   await dbConnect();
 
-  const record = await TripHistory.findOne({ _id: tripHistoryId, userId }).lean();
+  const record = await TripHistory.findOne({ _id: tripHistoryId, userId })
+    .select(`${WITHOUT_ROUTE_LINES} -routeOptions.legs`)
+    .lean();
   if (!record) return null;
 
   const vehicle = record.selectedVehicle
@@ -759,7 +757,7 @@ export async function getTripSummary(
   };
 }
 
-export type TripHistoryListItem = {
+type TripHistoryListItem = {
   id: string;
   /** Country the trip was planned in — decides the currency it renders in. */
   country: CountryCode;

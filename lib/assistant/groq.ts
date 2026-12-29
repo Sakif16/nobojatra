@@ -2,6 +2,7 @@ import "server-only";
 
 import { setTimeout as delay } from "node:timers/promises";
 import { AssistantError, AssistantStopped, parseToolCalls, type ChatDeps, type ChatInput, type ChatResult, type OllamaMessage } from "@/lib/assistant/ollama";
+import { toolsForRequest, trimHistory } from "@/lib/assistant/model-input";
 import { getGroqChatApiKey } from "@/lib/env";
 import { budgetReachedMessage, ProviderBudgetError, spendProviderBudget } from "@/lib/provider-budget";
 
@@ -9,42 +10,6 @@ const CHAT_URL = "https://api.groq.com/openai/v1/chat/completions";
 const DEFAULT_MODEL = "qwen/qwen3.8-27b";
 const MAX_RETRY_SECONDS = 10;
 const RECENT_CHAT_BYTES = 2_400;
-const SINGLE_TASK_TOOLS = [
-  { name: "plan_trip", pattern: /^(?:(?:please )?plan (?:a )?trip from |(?:show|find) (?:a |the )?route from )[^.!?;]+\s+to\s+[^.!?;]+[.!?]?$/i },
-  { name: "get_weather", pattern: /^(?:(?:what(?:'s| is) (?:the )?)?weather (?:in|at|for) [\p{L}\p{M}\d ,’'\-]+[.?]?|[\p{Script=Bengali}\s]+আবহাও(?:য়|য়)া(?: এখন কেমন)?[?।]?)$/iu },
-  { name: "get_traffic", pattern: /^(?:how(?:'s|s| is) (?:the )?|show (?:the )?)traffic from [^.!?;]+\s+to\s+[^.!?;]+[.!?]?$/i },
-];
-
-function trimGroqHistory(messages: OllamaMessage[]) {
-  const first = messages[0]?.role === "system" ? 1 : 0;
-  const firstToolCall = messages.findIndex((message) => message.role === "assistant" && message.tool_calls?.length);
-  const end = firstToolCall === -1 ? messages.length : firstToolCall;
-  // Keep the latest request, clarification and answer together. The system
-  // context and the current turn's tool calls and results are always retained.
-  let start = end;
-  let bytes = 0;
-  for (let index = end - 1; index >= first; index--) {
-    const size = Buffer.byteLength(messages[index].content);
-    if (end - index > 3 && bytes + size > RECENT_CHAT_BYTES) break;
-    bytes += size;
-    start = index;
-  }
-  if (start > first && messages[start]?.role === "assistant") start++;
-  return [...messages.slice(0, first), ...messages.slice(start)];
-}
-
-function groqTools({ messages, tools }: ChatInput) {
-  const latest = messages.at(-1);
-  if (latest?.role !== "user") return tools;
-  const request = latest.content.trim();
-  // Restrict only common single-task requests. Unclear, compound, and
-  // follow-up requests still get the full tool list.
-  if (/\b(?:and|then|also|compare|after that|save|confirm|book)\b|(?:এবং|এছাড়াও|তারপর|সাথে|সঙ্গে)/iu.test(request)) return tools;
-  const tool = SINGLE_TASK_TOOLS.find(({ pattern }) => pattern.test(request))?.name;
-  if (tool === "plan_trip" && /\b(?:weather|traffic|cheapest|fastest|shortest|most comfortable)\b/i.test(request)) return tools;
-  if (!tool || !tools.some(({ function: definition }) => definition.name === tool)) return tools;
-  return tools.filter(({ function: definition }) => definition.name === tool || definition.name === "ask_question");
-}
 
 function toGroqMessages(messages: OllamaMessage[]) {
   const pendingIds: string[] = [];
@@ -180,7 +145,7 @@ export async function groqChat(
   { env = process.env, fetch: doFetch = fetch, spend = spendProviderBudget, onReset }: ChatDeps & { onReset?: () => void } = {},
 ): Promise<ChatResult> {
   const { messages, onDelta, signal } = input;
-  const tools = groqTools(input);
+  const tools = toolsForRequest(input);
   const key = getGroqChatApiKey(env);
   if (!key) throw new AssistantError("The trip assistant is not set up on this server.");
   if (signal?.aborted) throw new AssistantStopped();
@@ -188,7 +153,7 @@ export async function groqChat(
   const model = env.GROQ_CHAT_MODEL?.trim() || DEFAULT_MODEL;
   const timeout = AbortSignal.timeout(20_000);
   const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
-  const providerMessages = toGroqMessages(trimGroqHistory(messages));
+  const providerMessages = toGroqMessages(trimHistory(messages, RECENT_CHAT_BYTES));
   async function send(stream: boolean, temperature: number) {
     requestSignal.throwIfAborted();
     await spend("groq_chat", 1, { required: true });

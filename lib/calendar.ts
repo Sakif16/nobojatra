@@ -30,7 +30,7 @@ export const CALENDAR_DAYS = [
 
 export type CalendarDay = (typeof CALENDAR_DAYS)[number]["code"];
 
-export type WeeklyTimes = {
+type WeeklyTimes = {
   days: CalendarDay[];
   /** "08:30", on a clock where the trip starts. */
   time: string;

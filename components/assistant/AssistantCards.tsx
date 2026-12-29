@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { ArrowRight, BookmarkPlus, Check, MapPin, RefreshCw } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
@@ -93,6 +94,7 @@ export function PlaceChoice({ card, onPick, onWrite, disabled }: { card: PlaceCh
 type SaveState = { status: "idle" | "saving" | "saved" | "error"; message?: string; href?: string };
 
 function RideRow({ ride, card, onNavigate }: { ride: RideSummary; card: TripCard; onNavigate: () => void }) {
+  const router = useRouter();
   const [save, setSave] = useState<SaveState>({ status: "idle" });
 
   async function savePlan() {
@@ -106,6 +108,7 @@ function RideRow({ ride, card, onNavigate }: { ride: RideSummary; card: TripCard
       const data = await readJson<{ success?: boolean; message?: string; tripHistoryId?: string }>(response);
       if (!response.ok || !data.success) throw new Error(data.message ?? "Could not save this plan.");
       window.dispatchEvent(new Event("notifications:refresh"));
+      router.refresh();
       setSave({ status: "saved", href: `/trip-summary?tripHistoryId=${data.tripHistoryId ?? card.tripHistoryId}` });
     } catch (error) {
       setSave({ status: "error", message: getErrorMessage(error, "Could not save this plan.") });
@@ -191,6 +194,7 @@ export function TripResult({ card, pricedAt, onRoute, onRefresh, onCompare, onPi
   onOpenPlanner: () => void;
   disabled: boolean;
 }) {
+  const router = useRouter();
   const [bookmark, setBookmark] = useState<SaveState>({ status: "idle" });
   const query = new URLSearchParams({ tripHistoryId: card.tripHistoryId, routeId: card.routeId }).toString();
   const title = [card.origin, ...card.stops, card.destination].map((place) => shortName(place.label)).join(" → ");
@@ -211,6 +215,7 @@ export function TripResult({ card, pricedAt, onRoute, onRefresh, onCompare, onPi
       });
       const data = await readJson<{ success?: boolean; message?: string }>(response);
       if (!response.ok || !data.success) throw new Error(data.message ?? "Could not save this trip.");
+      router.refresh();
       setBookmark({ status: "saved" });
     } catch (error) {
       setBookmark({ status: "error", message: getErrorMessage(error, "Could not save this trip.") });

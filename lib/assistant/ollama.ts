@@ -1,5 +1,6 @@
 import "server-only";
 
+import { toolsForRequest, trimHistory } from "@/lib/assistant/model-input";
 import { budgetReachedMessage, ProviderBudgetError, spendProviderBudget } from "@/lib/provider-budget";
 
 /**
@@ -10,7 +11,7 @@ import { budgetReachedMessage, ProviderBudgetError, spendProviderBudget } from "
  * the daily `ollama` provider budget first.
  */
 
-export type OllamaToolCall = {
+type OllamaToolCall = {
   id?: string;
   function: { name: string; arguments: Record<string, unknown> };
 };
@@ -65,6 +66,8 @@ const DEFAULT_BASE_URL = "https://ollama.com/api";
 const DEFAULT_MODEL = "glm-5.3-flash";
 const CALL_TIMEOUT_MS = 20_000;
 const MAX_OUTPUT_TOKENS = 600;
+// About 1,500 words of English. The latest messages are kept whatever their size.
+const RECENT_CHAT_BYTES = 8_000;
 
 export function getOllamaConfig(env: Record<string, string | undefined> = process.env) {
   const base = (env.OLLAMA_BASE_URL?.trim() || DEFAULT_BASE_URL).replace(/\/+$/, "");
@@ -157,9 +160,10 @@ type ChatChunk = {
  * AssistantStopped rather than an error.
  */
 export async function ollamaChat(
-  { messages, tools, onDelta, signal }: ChatInput,
+  input: ChatInput,
   { fetch: doFetch = fetch, spend = spendProviderBudget, env = process.env }: ChatDeps = {},
 ): Promise<ChatResult> {
+  const { messages, onDelta, signal } = input;
   const config = getOllamaConfig(env);
 
   if (!config.apiKey) {
@@ -196,8 +200,8 @@ export async function ollamaChat(
       headers: { Authorization: `Bearer ${config.apiKey}`, "Content-Type": "application/json" },
       body: JSON.stringify({
         model: config.model,
-        messages,
-        tools,
+        messages: trimHistory(messages, RECENT_CHAT_BYTES),
+        tools: toolsForRequest(input),
         stream,
         think: config.think,
         options: { num_predict: MAX_OUTPUT_TOKENS, temperature: 0.2 },

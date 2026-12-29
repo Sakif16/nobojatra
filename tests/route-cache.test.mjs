@@ -3,13 +3,33 @@ import test from "node:test";
 
 import { load } from "./support/load.mjs";
 
+const stored = [];
+/** The real cache, with a note of what it was given to keep and for how long. */
+const cacheModule = () => {
+  const real = load("lib/ttl-cache.ts");
+  return {
+    ...real,
+    createLoadingCache: (options) => {
+      const cache = real.createLoadingCache(options);
+      return {
+        load: (key, fetchValue, now) => cache.load(key, async () => {
+          const value = await fetchValue();
+          stored.push({ value, keptFor: options.keepFor(value) });
+          return value;
+        }, now),
+      };
+    },
+  };
+};
+
 test("cached routes keep each user's labels and rate-limit cache hits", async () => {
   let userId = "user-A";
   let providerCalls = 0;
   const saved = [];
-  const { POST, routeCache } = load(
+  const { POST } = load(
     "app/api/trip-input/routes/route.ts",
     {
+      "@/lib/ttl-cache": cacheModule(),
       "@/lib/route-service": {
         RouteServiceError: class RouteServiceError extends Error {},
         fetchRouteSuggestions: async (origin, destination, stops) => {
@@ -50,7 +70,6 @@ test("cached routes keep each user's labels and rate-limit cache hits", async ()
         }) },
       },
     },
-    "\nexport { routeCache };",
   );
 
   const trip = (prefix) => ({
@@ -69,8 +88,8 @@ test("cached routes keep each user's labels and rate-limit cache hits", async ()
   assert.equal(first.status, 200);
   assert.equal(first.headers.get("X-Route-Cache"), "MISS");
   assert.equal(first.body.data.routes[0].legs[0].fromLabel, "Private A origin");
-  assert.equal(JSON.stringify([...routeCache.values()]).includes("Private A"), false);
-  assert.equal(Object.hasOwn([...routeCache.values()][0].routes[0].legs[0], "fromLabel"), false);
+  assert.equal(JSON.stringify(stored).includes("Private A"), false);
+  assert.equal(Object.hasOwn(stored[0].value[0].legs[0], "fromLabel"), false);
 
   userId = "user-B";
   const second = await POST(request(trip("Private B")));
@@ -104,4 +123,60 @@ test("cached routes keep each user's labels and rate-limit cache hits", async ()
   const other = await POST(request(trip("Private A")));
   assert.equal(other.status, 200);
   assert.equal(other.headers.get("X-RateLimit-Remaining"), "18");
+});
+
+test("the same search made twice at once is one request, and a lone route is kept for less time", async () => {
+  let calls = 0;
+  let found = 2;
+  let failing = false;
+  const saved = [];
+  stored.length = 0;
+  const { POST } = load("app/api/trip-input/routes/route.ts", {
+    "@/lib/ttl-cache": cacheModule(),
+    "@/lib/route-service": {
+      RouteServiceError: class RouteServiceError extends Error {},
+      fetchRouteSuggestions: async () => {
+        calls += 1;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        if (failing) throw new Error("offline");
+        return Array.from({ length: found }, (_, index) => ({ id: `route-${index}`, coords: [], legs: [] }));
+      },
+    },
+    "@/lib/auth": { auth: { api: { getSession: async ({ headers }) => ({ user: { id: headers.get("user") } }) } } },
+    "@/lib/user-country": { getUserCountry: async () => "BD" },
+    "@/lib/trip-time-zone": { resolveTripTimeZone: () => "Asia/Dhaka" },
+    "@/lib/trip-history": { createTripHistoryRecord: async ({ userId }) => `trip-${saved.push(userId)}` },
+    "next/server": { NextResponse: Response },
+  });
+  const search = (user, lat = 23.8) => POST(new Request("http://localhost/api", {
+    method: "POST",
+    headers: { user },
+    body: JSON.stringify({
+      origin: { lat: 23.77, lng: 90.41, label: "A" }, destination: { lat, lng: 90.45, label: "B" },
+      stops: [], passengerCount: 1, departureMode: "now",
+    }),
+  }));
+
+  const both = await Promise.all([search("one"), search("two")]);
+  assert.deepEqual(both.map((response) => response.status), [200, 200]);
+  assert.equal(calls, 1);
+  // Each still gets a trip of their own.
+  assert.deepEqual(saved.sort(), ["one", "two"]);
+
+  // One route can mean the alternatives timed out, so they are tried again soon.
+  found = 1;
+  await search("one", 23.81);
+  assert.deepEqual(stored.map(({ keptFor }) => keptFor / 60_000), [15, 2]);
+
+  // A failure is not remembered.
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    failing = true;
+    assert.equal((await search("one", 23.82)).status, 502);
+    failing = false;
+    assert.equal((await search("one", 23.82)).status, 200);
+  } finally {
+    console.warn = warn;
+  }
 });

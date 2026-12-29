@@ -37,7 +37,7 @@ export type StoredPlan = {
   createdAt?: Date | string | null;
 };
 
-export type PlanPeriod = {
+type PlanPeriod = {
   /** First and last calendar days ("2026-11-30"), each read where a trip starts. */
   from?: string | null;
   to?: string | null;

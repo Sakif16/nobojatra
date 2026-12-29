@@ -14,7 +14,7 @@ const SEND_TIMEOUT_MS = 10_000;
 
 type Env = Record<string, string | undefined>;
 
-export type EmailMessage = {
+type EmailMessage = {
   to: string;
   subject: string;
   html: string;
